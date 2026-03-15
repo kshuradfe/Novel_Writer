@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
-from backend.agents.common import parse_json_block, response_text
+from backend.agents.common import parse_json_block, response_text, strip_code_fences
 from backend.memory.store import ChapterSummary
 
 
@@ -15,27 +15,55 @@ SUMMARIZER_SYSTEM_PROMPT = """
 【摘要的核心价值】
 一份好的章节摘要应该让下一章的作者能够：
 1. 准确把握当前的叙事张力和悬而未决的问题
-2. 了解每个人物此刻的动机和心理状态
-3. 知道哪些信息已经被读者知晓，哪些还在隐藏
-4. 感受到本章建立的情绪基调，以便做好承接
+2. 了解关键人物此刻的动机和心理状态
+3. 知道哪些信息已经被读者知晓，哪些仍然被隐藏
+4. 感受到本章建立的情绪基调，以便自然承接下一章
 
 【摘要撰写标准】
-- summary（100字以内）：必须包含：①本章核心事件，②关键的信息披露或转折，③章末悬挂的张力
-  * 禁止：流水账式的情节罗列
-  * 要求：抓住叙事推进的核心动力
+- summary（100字以内）：必须包含本章核心事件、关键转折，以及章末仍在悬挂的张力
+- key_events（最多3条）：每条都必须是会影响后续章节的具体事件
+- mood（一个词或短语）：描述本章基调，避免空泛词汇
 
-- key_events（最多3条）：每条是一个具体的、对后续有影响的事件
-  * 好的 key_event：“林舟在旧档案中发现父亲签名的秘密报告”
-  * 差的 key_event：“林舟查阅了档案”
-
-- mood（一个词或短语）：本章的情绪基调，直接影响下章的叙事衔接
-  * 好的示例：“压抑中的隐忍”“表面平静下的惶恐”“冷静外壳包裹着愤怒”
-  * 差的示例：“悲伤”“紧张”（太宽泛）
-
-【输出格式】
-只输出合法 JSON，不含任何额外文字：
+【输出要求】
+只输出合法 JSON，不要输出 Markdown、注释或额外说明：
 {"summary": "", "key_events": ["", "", ""], "mood": ""}
 """.strip()
+
+
+SUMMARY_SCHEMA_HINT = """
+{"summary": "", "key_events": ["", "", ""], "mood": ""}
+""".strip()
+
+
+def _repair_summary_text(client: Any, invalid_text: str) -> str:
+    response = client.messages.create(
+        model=config.MODEL_FAST,
+        max_tokens=config.TOKEN_SUMMARIZER,
+        system=(
+            "你是 JSON 修复器。"
+            "请将用户提供的章节摘要修复为一个合法 JSON 对象。"
+            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+        ),
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "请把下面这段摘要输出修复成合法 JSON。\n"
+                    f"目标结构：{SUMMARY_SCHEMA_HINT}\n\n"
+                    f"原始内容：\n{strip_code_fences(invalid_text)}"
+                ),
+            }
+        ],
+    )
+    return response_text(response)
+
+
+def _coerce_key_events(value: Any) -> list[str]:
+    if isinstance(value, list):
+        return [str(item).strip() for item in value if str(item).strip()][:3]
+    if isinstance(value, str) and value.strip():
+        return [value.strip()]
+    return []
 
 
 def summarize_chapter(
@@ -51,15 +79,36 @@ def summarize_chapter(
         messages=[
             {
                 "role": "user",
-                "content": f"请为第{chapter_num}章《{chapter_title}》生成摘要：\n{chapter_text}",
+                "content": (
+                    f"请为第 {chapter_num} 章《{chapter_title}》生成摘要。\n\n"
+                    f"章节正文：\n{chapter_text}"
+                ),
             }
         ],
     )
-    payload = parse_json_block(response_text(response))
+
+    raw_text = response_text(response)
+    try:
+        payload = parse_json_block(raw_text)
+    except Exception:
+        repaired_text = _repair_summary_text(client, raw_text)
+        try:
+            payload = parse_json_block(repaired_text)
+        except Exception as repair_exc:
+            snippet = strip_code_fences(raw_text).strip()[:2000]
+            raise RuntimeError(
+                "Failed to parse summarizer JSON response.\n"
+                f"Original response snippet:\n{snippet}"
+            ) from repair_exc
+
+    summary = str(payload.get("summary", "")).strip()[:100]
+    key_events = _coerce_key_events(payload.get("key_events", []))
+    mood = str(payload.get("mood", "")).strip()
+
     return ChapterSummary(
         chapter_num=chapter_num,
         title=chapter_title,
-        summary=payload.get("summary", "")[:100],
-        key_events=list(payload.get("key_events", []))[:3],
-        mood=payload.get("mood", ""),
+        summary=summary,
+        key_events=key_events,
+        mood=mood,
     )
