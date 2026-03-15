@@ -1,7 +1,12 @@
 from __future__ import annotations
 
+import sys
 import traceback
+from pathlib import Path
 from typing import Any
+
+if __package__ in {None, ""}:
+    sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config
 from backend.agents.architect import build_blueprint
@@ -163,3 +168,9 @@ def generate_novel(
     except Exception as exc:
         message = f"{exc}\n{traceback.format_exc()}"
         task_manager.emit(task_id, "error", {"message": message})
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run("backend.run:app", host="0.0.0.0", port=8000, reload=False)

@@ -47,7 +47,7 @@ export default function App() {
         </div>
       </div>
       <AnimatePresence>
-        {phase === 'idle' && (
+        {phase === 'idle' && !taskId && (
           <motion.div
             className="setup-overlay"
             initial={{ opacity: 0 }}

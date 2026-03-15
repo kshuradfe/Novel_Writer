@@ -14,6 +14,7 @@ export function StreamingText() {
   const phase = useNovelStore((state) => state.phase)
   const currentChapter = useNovelStore((state) => state.currentChapter)
   const streamSessionId = useNovelStore((state) => state.streamSessionId)
+  const statusMessage = useNovelStore((state) => state.statusMessage)
   const containerRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
@@ -25,13 +26,13 @@ export function StreamingText() {
   return (
     <section className="stream-card">
       <div className="stream-header">
-        <h2>当前章节</h2>
+        <div>
+          <h2>当前章节</h2>
+          <p className="stream-subtitle">{statusMessage}</p>
+        </div>
         <span className="mono">CH {currentChapter || '--'}</span>
       </div>
-      <div
-        ref={containerRef}
-        className={`stream-body ${phase === 'critiquing' ? 'is-dimmed' : ''}`}
-      >
+      <div ref={containerRef} className={`stream-body ${phase === 'critiquing' ? 'is-dimmed' : ''}`}>
         <AnimatePresence mode="wait">
           <motion.div
             key={streamSessionId}
@@ -41,7 +42,10 @@ export function StreamingText() {
             exit="exit"
             className="stream-content"
           >
-            {streamingText || 'Writer 准备落笔...'}
+            {streamingText ||
+              (phase === 'architecting'
+                ? 'Architect 正在规划蓝图，正文将在蓝图完成后开始流式输出。'
+                : 'Writer 正在准备落笔...')}
             {phase === 'writing' && <span className="cursor" />}
           </motion.div>
         </AnimatePresence>

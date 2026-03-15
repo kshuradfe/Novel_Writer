@@ -36,7 +36,7 @@ export function ForeshadowCard({ item }: { item: ForeshadowItem }) {
         <div className="mono">{item.id}</div>
         <p>{item.content}</p>
         <small>
-          埋→第{item.planted_chapter}章 | 收→第{item.resolve_chapter}章
+          埋设：第 {item.planted_chapter} 章 | 回收：第 {item.resolve_chapter} 章
         </small>
       </div>
       {item.resolved && (

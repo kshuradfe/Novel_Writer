@@ -19,6 +19,33 @@ def utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _activity_message(event_type: str, data: dict[str, Any]) -> str | None:
+    if event_type == "architect_start":
+        return "Architect 正在根据设定规划全书蓝图。"
+    if event_type == "architect_done":
+        return "蓝图生成完成，Writer 即将开始正文创作。"
+    if event_type == "writing_start":
+        attempt = data.get("attempt", 1)
+        return f"Writer 正在撰写第 {data.get('chapter', 0)} 章，第 {attempt} 次尝试。"
+    if event_type == "critic_start":
+        return f"Critic 正在审阅第 {data.get('chapter', 0)} 章。"
+    if event_type == "critic_done":
+        review = data.get("review", {})
+        score = review.get("score")
+        if score is None:
+            return "Critic 已完成审阅。"
+        return f"Critic 审阅完成，评分 {score}。"
+    if event_type == "rewriting":
+        return f"Critic 要求重写第 {data.get('chapter', 0)} 章，准备第 {data.get('attempt', 1) + 1} 次尝试。"
+    if event_type == "chapter_done":
+        return f"第 {data.get('chapter', 0)} 章已完成并落盘。"
+    if event_type == "novel_complete":
+        return "整部小说已生成完成，可导出 Markdown 文件。"
+    if event_type == "error":
+        return "任务发生错误，请查看错误详情。"
+    return None
+
+
 def _default_snapshot(task_id: str, premise: str, num_chapters: int, style_hint: str) -> dict[str, Any]:
     return {
         "task_id": task_id,
@@ -45,6 +72,8 @@ def _default_snapshot(task_id: str, premise: str, num_chapters: int, style_hint:
             "characters": 0,
         },
         "latest_review": None,
+        "status_message": "任务已创建，等待启动。",
+        "activity_log": [],
         "error": None,
         "created_at": utc_now(),
         "updated_at": utc_now(),
@@ -133,7 +162,7 @@ class TaskManager:
         record = self.get_record(task_id)
         event = {"type": event_type, "data": data}
         with record.lock:
-            self._apply_event(record.snapshot, event_type, data)
+            self._apply_event(record.snapshot, event_type, data or {})
             record.recent_events.append(copy.deepcopy(event))
             for listener in list(record.listeners):
                 listener.put(copy.deepcopy(event))
@@ -203,6 +232,7 @@ class TaskManager:
                 status="interrupted",
                 phase="writing",
                 current_agent="Writer",
+                status_message="服务重启后自动恢复任务。",
                 error="服务重启后自动恢复任务。",
             )
             self.start_task(
@@ -213,13 +243,14 @@ class TaskManager:
                 resume=True,
             )
 
-    def _apply_event(self, snapshot: dict[str, Any], event_type: str, data: Any | None) -> None:
-        data = data or {}
+    def _apply_event(self, snapshot: dict[str, Any], event_type: str, data: dict[str, Any]) -> None:
         snapshot["updated_at"] = utc_now()
+
         if event_type == "architect_start":
             snapshot["status"] = "running"
             snapshot["phase"] = "architecting"
             snapshot["current_agent"] = "Architect"
+            snapshot["error"] = None
         elif event_type == "architect_done":
             snapshot["status"] = "running"
             snapshot["phase"] = "writing"
@@ -258,7 +289,11 @@ class TaskManager:
             snapshot["characters"] = data.get("characters", snapshot.get("characters", []))
             snapshot["foreshadows"] = data.get("foreshadows", snapshot.get("foreshadows", []))
             snapshot["stats"] = data.get("stats", snapshot.get("stats"))
-            completed = [item for item in snapshot.get("completed_chapters", []) if item["chapter_num"] != data.get("chapter")]
+            completed = [
+                item
+                for item in snapshot.get("completed_chapters", [])
+                if item["chapter_num"] != data.get("chapter")
+            ]
             completed.append(
                 {
                     "chapter_num": data.get("chapter"),
@@ -281,6 +316,14 @@ class TaskManager:
             snapshot["phase"] = "idle"
             snapshot["current_agent"] = "Error"
             snapshot["error"] = data.get("message")
+
+        if event_type != "writing_token":
+            message = _activity_message(event_type, data)
+            if message:
+                snapshot["status_message"] = message
+                history = list(snapshot.get("activity_log", []))
+                history.append({"time": snapshot["updated_at"], "message": message, "type": event_type})
+                snapshot["activity_log"] = history[-20:]
 
     def _write_snapshot(self, record: TaskRecord) -> None:
         target = record.task_dir / "state.json"

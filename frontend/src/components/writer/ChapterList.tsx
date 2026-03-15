@@ -35,16 +35,21 @@ export function ChapterList() {
         <span className="mono">{completedChapters.length}</span>
       </div>
       <div className="chapter-list">
-        {completedChapters.length === 0 && <div className="empty-card">章节完成后会在这里归档。</div>}
+        {completedChapters.length === 0 && (
+          <div className="empty-card">章节完成后会在这里归档，点击即可展开查看整章正文。</div>
+        )}
         {completedChapters.map((chapter) => {
           const isOpen = expanded === chapter.chapter_num
           return (
             <motion.article className="chapter-item" key={chapter.chapter_num} layout>
-              <button className="chapter-summary" onClick={() => void onToggle(chapter.chapter_num, Boolean(chapter.text))}>
+              <button
+                className="chapter-summary"
+                onClick={() => void onToggle(chapter.chapter_num, Boolean(chapter.text))}
+              >
                 <span className="mono">#{chapter.chapter_num.toString().padStart(2, '0')}</span>
                 <strong>{chapter.title}</strong>
-                <span className="badge">Score {chapter.score.toFixed(1)}</span>
-                <span className="badge">{chapter.resolved_foreshadows.length} 条回收</span>
+                <span className="badge">评分 {chapter.score.toFixed(1)}</span>
+                <span className="badge">回收 {chapter.resolved_foreshadows.length}</span>
               </button>
               <AnimatePresence initial={false}>
                 {isOpen && (
@@ -54,9 +59,9 @@ export function ChapterList() {
                     animate={{ height: 'auto', opacity: 1 }}
                     exit={{ height: 0, opacity: 0 }}
                   >
-                    <p className="chapter-mood">基调：{chapter.mood}</p>
+                    <p className="chapter-mood">本章基调：{chapter.mood}</p>
                     <div className="chapter-text">
-                      {loading === chapter.chapter_num ? '加载章节正文中...' : chapter.text || '暂无内容'}
+                      {loading === chapter.chapter_num ? '正在加载章节正文...' : chapter.text || '暂无内容'}
                     </div>
                   </motion.div>
                 )}

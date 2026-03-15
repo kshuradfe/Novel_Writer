@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 
 import type {
+  ActivityLogEntry,
   AgentPhase,
   Character,
   CompletedChapter,
@@ -18,6 +19,7 @@ interface NovelStore {
   taskStatus: TaskStatus
   phase: AgentPhase
   currentAgent: string
+  statusMessage: string
   title: string
   genre: string
   totalChapters: number
@@ -32,6 +34,9 @@ interface NovelStore {
   latestReview: CriticReview | null
   errorMessage: string | null
   connectionState: ConnectionState
+  activityLog: ActivityLogEntry[]
+  createdAt: string | null
+  updatedAt: string | null
   setTaskId: (taskId: string | null) => void
   setConnectionState: (connectionState: ConnectionState) => void
   setChapterText: (chapterNum: number, text: string) => void
@@ -54,6 +59,7 @@ const initialState = {
   taskStatus: 'pending' as TaskStatus,
   phase: 'idle' as AgentPhase,
   currentAgent: '',
+  statusMessage: '输入故事设定后即可开始生成。',
   title: 'Novel Agent',
   genre: '',
   totalChapters: 0,
@@ -68,6 +74,43 @@ const initialState = {
   latestReview: null as CriticReview | null,
   errorMessage: null as string | null,
   connectionState: 'disconnected' as ConnectionState,
+  activityLog: [] as ActivityLogEntry[],
+  createdAt: null as string | null,
+  updatedAt: null as string | null,
+}
+
+function appendActivity(
+  current: ActivityLogEntry[],
+  message: string,
+  type: string,
+  time = new Date().toISOString(),
+): ActivityLogEntry[] {
+  return [...current, { message, type, time }].slice(-12)
+}
+
+function eventMessage(event: SSEEvent): string | null {
+  switch (event.type) {
+    case 'architect_start':
+      return 'Architect 正在规划故事蓝图、人物弧线与伏笔结构。'
+    case 'architect_done':
+      return '蓝图完成，Writer 即将开始正文创作。'
+    case 'writing_start':
+      return `Writer 正在撰写第 ${event.data.chapter} 章。`
+    case 'critic_start':
+      return `Critic 正在审阅第 ${event.data.chapter} 章。`
+    case 'critic_done':
+      return `Critic 已完成第 ${event.data.chapter} 章审阅。`
+    case 'rewriting':
+      return `第 ${event.data.chapter} 章触发重写，正在准备第 ${event.data.attempt + 1} 次尝试。`
+    case 'chapter_done':
+      return `第 ${event.data.chapter} 章已完成并写入历史章节。`
+    case 'novel_complete':
+      return '整部小说已生成完成，可以导出 Markdown。'
+    case 'error':
+      return '任务发生错误，请查看错误详情。'
+    default:
+      return null
+  }
 }
 
 export const useNovelStore = create<NovelStore>((set) => ({
@@ -86,6 +129,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
       taskStatus: snapshot.status,
       phase: snapshot.phase,
       currentAgent: snapshot.current_agent,
+      statusMessage: snapshot.status_message || state.statusMessage,
       title: snapshot.title || state.title,
       genre: snapshot.genre,
       totalChapters: snapshot.total_chapters || snapshot.num_chapters,
@@ -98,29 +142,46 @@ export const useNovelStore = create<NovelStore>((set) => ({
       stats: snapshot.stats || emptyStats,
       latestReview: snapshot.latest_review,
       errorMessage: snapshot.error,
+      activityLog: snapshot.activity_log?.length
+        ? snapshot.activity_log
+        : state.activityLog,
+      createdAt: snapshot.created_at || state.createdAt,
+      updatedAt: snapshot.updated_at || state.updatedAt,
       streamSessionId: state.streamSessionId + 1,
     })),
   handleSSEEvent: (event) =>
     set((state) => {
+      const message = eventMessage(event)
+      const activityLog = message
+        ? appendActivity(state.activityLog, message, event.type)
+        : state.activityLog
+      const updatedAt = new Date().toISOString()
+
       switch (event.type) {
         case 'architect_start':
           return {
             taskStatus: 'running',
             phase: 'architecting',
             currentAgent: 'Architect',
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
             errorMessage: null,
+            updatedAt,
           }
         case 'architect_done':
           return {
             taskStatus: 'running',
             phase: 'writing',
             currentAgent: 'Writer',
+            statusMessage: message ?? state.statusMessage,
             title: event.data.title,
             genre: event.data.genre,
             foreshadows: event.data.foreshadows,
             characters: event.data.characters,
             totalChapters: event.data.total_chapters,
             stats: event.data.stats,
+            activityLog,
+            updatedAt,
           }
         case 'writing_start':
           return {
@@ -129,8 +190,11 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentAgent: 'Writer',
             currentChapter: event.data.chapter,
             totalChapters: event.data.total,
+            statusMessage: message ?? state.statusMessage,
             streamingText: '',
             isStreaming: true,
+            activityLog,
+            updatedAt,
             streamSessionId: state.streamSessionId + 1,
             errorMessage: null,
           }
@@ -138,27 +202,37 @@ export const useNovelStore = create<NovelStore>((set) => ({
           return {
             streamingText: state.streamingText + event.data.token,
             isStreaming: true,
+            updatedAt,
           }
         case 'critic_start':
           return {
             phase: 'critiquing',
             currentAgent: 'Critic',
             currentChapter: event.data.chapter,
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
             isStreaming: false,
+            updatedAt,
           }
         case 'critic_done':
           return {
             phase: 'critiquing',
             currentAgent: 'Critic',
+            statusMessage: message ?? state.statusMessage,
             latestReview: event.data.review,
+            activityLog,
             isStreaming: false,
+            updatedAt,
           }
         case 'rewriting':
           return {
             phase: 'rewriting',
             currentAgent: 'Writer',
             currentChapter: event.data.chapter,
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
             isStreaming: false,
+            updatedAt,
           }
         case 'chapter_done': {
           const incoming: CompletedChapter = {
@@ -176,12 +250,15 @@ export const useNovelStore = create<NovelStore>((set) => ({
           return {
             phase: 'writing',
             currentAgent: 'Writer',
+            statusMessage: message ?? state.statusMessage,
             streamingText: '',
             isStreaming: false,
             completedChapters: completed,
             foreshadows: event.data.foreshadows,
             characters: event.data.characters,
             stats: event.data.stats,
+            activityLog,
+            updatedAt,
           }
         }
         case 'novel_complete':
@@ -189,17 +266,23 @@ export const useNovelStore = create<NovelStore>((set) => ({
             taskStatus: 'done',
             phase: 'done',
             currentAgent: 'Completed',
+            statusMessage: message ?? state.statusMessage,
             isStreaming: false,
             stats: event.data.stats,
             streamingText: '',
+            activityLog,
+            updatedAt,
           }
         case 'error':
           return {
             taskStatus: 'error',
             phase: 'idle',
             currentAgent: 'Error',
+            statusMessage: message ?? state.statusMessage,
             isStreaming: false,
             errorMessage: event.data.message,
+            activityLog,
+            updatedAt,
           }
         default:
           return state

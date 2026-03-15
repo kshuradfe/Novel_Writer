@@ -46,16 +46,18 @@ export function SetupScreen() {
       <div className="setup-card">
         <div className="setup-title">
           <h1>Novel Agent</h1>
-          <p>让 Architect、Writer、Critic 与 Character 协作，生成可追踪伏笔的长篇小说。</p>
+          <p>让 Architect、Writer、Critic 与 Character 协作生成一部长篇小说，并实时观察每一步进展。</p>
         </div>
+
         <label>
           故事设定
           <textarea
             value={premise}
             onChange={(event) => setPremise(event.target.value)}
-            placeholder="例如：一名记者回到暴雨不断的江南小城，调查二十年前的工厂火灾。"
+            placeholder="例如：一名调查记者回到暴雨不断的江南小城，重新追查二十年前那场工厂火灾。"
           />
         </label>
+
         <label>
           章节数
           <div className="range-row">
@@ -69,17 +71,20 @@ export function SetupScreen() {
             <span className="mono">{numChapters}</span>
           </div>
         </label>
+
         <label>
-          风格提示（可选）
+          风格提示
           <input
             value={styleHint}
             onChange={(event) => setStyleHint(event.target.value)}
-            placeholder="例如：增加潮湿、冷色的环境意象，人物对白更克制。"
+            placeholder="例如：雨夜感更强，人物对白更克制，结尾留更明显的钩子。"
           />
         </label>
+
         {error && <p className="error-text">{error}</p>}
+
         <button type="button" onClick={() => void onSubmit()} disabled={submitting}>
-          {submitting ? '正在启动...' : '开始创作'}
+          {submitting ? '正在启动任务...' : '开始创作'}
         </button>
       </div>
     </div>

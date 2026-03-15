@@ -50,6 +50,12 @@ export interface NovelStats {
   characters: number
 }
 
+export interface ActivityLogEntry {
+  time: string
+  message: string
+  type: string
+}
+
 export type AgentPhase =
   | 'idle'
   | 'architecting'
@@ -66,7 +72,14 @@ export type SSEEvent =
   | { type: 'architect_start' }
   | {
       type: 'architect_done'
-      data: { title: string; genre: string; foreshadows: ForeshadowItem[]; characters: Character[]; total_chapters: number; stats: NovelStats }
+      data: {
+        title: string
+        genre: string
+        foreshadows: ForeshadowItem[]
+        characters: Character[]
+        total_chapters: number
+        stats: NovelStats
+      }
     }
   | { type: 'writing_start'; data: { chapter: number; total: number; attempt?: number } }
   | { type: 'writing_token'; data: { token: string } }
@@ -107,6 +120,10 @@ export interface TaskStatusSnapshot {
   completed_chapters: CompletedChapter[]
   stats: NovelStats
   latest_review: CriticReview | null
+  status_message?: string
+  activity_log?: ActivityLogEntry[]
   error: string | null
+  created_at?: string
+  updated_at?: string
   export_url?: string
 }

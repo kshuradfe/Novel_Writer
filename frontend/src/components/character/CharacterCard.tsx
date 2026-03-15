@@ -24,7 +24,7 @@ export function CharacterCard({ character }: { character: Character }) {
       <p className="character-copy">{character.background}</p>
       <p className="character-copy">{character.arc}</p>
       <div className="state-block">
-        <small>Current State</small>
+        <small>当前状态</small>
         <AnimatePresence mode="wait">
           <motion.p
             key={character.current_state}
