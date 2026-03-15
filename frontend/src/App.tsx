@@ -1,12 +1,10 @@
-import { AnimatePresence, motion } from 'framer-motion'
 import { useEffect } from 'react'
 
 import { CharacterPanel } from './components/character/CharacterPanel'
+import { CenterPanel } from './components/layout/CenterPanel'
 import { LeftPanel } from './components/layout/LeftPanel'
 import { RightPanel } from './components/layout/RightPanel'
 import { TopBar } from './components/layout/TopBar'
-import { SetupScreen } from './components/setup/SetupScreen'
-import { CenterPanel } from './components/layout/CenterPanel'
 import { useSSE } from './hooks/useSSE'
 import { useNovelStore } from './hooks/useNovelStore'
 
@@ -15,7 +13,7 @@ const STORAGE_KEY = 'novel-agent-task-id'
 export default function App() {
   const taskId = useNovelStore((state) => state.taskId)
   const setTaskId = useNovelStore((state) => state.setTaskId)
-  const phase = useNovelStore((state) => state.phase)
+  const reset = useNovelStore((state) => state.reset)
 
   useEffect(() => {
     const savedTaskId = window.localStorage.getItem(STORAGE_KEY)
@@ -34,30 +32,25 @@ export default function App() {
 
   useSSE(taskId)
 
+  const jumpTo = (id: string) => {
+    document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' })
+  }
+
+  const handleCreateNew = () => {
+    reset()
+    jumpTo('task-composer')
+  }
+
   return (
-    <>
-      <div className="app-shell">
-        <TopBar />
-        <div className="workspace">
-          <LeftPanel />
-          <CenterPanel />
-          <RightPanel>
-            <CharacterPanel />
-          </RightPanel>
-        </div>
+    <div className="app-shell">
+      <TopBar onCreateNew={handleCreateNew} onBrowseTasks={() => jumpTo('task-list')} />
+      <div className="workspace">
+        <LeftPanel />
+        <CenterPanel />
+        <RightPanel>
+          <CharacterPanel />
+        </RightPanel>
       </div>
-      <AnimatePresence>
-        {phase === 'idle' && !taskId && (
-          <motion.div
-            className="setup-overlay"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-          >
-            <SetupScreen />
-          </motion.div>
-        )}
-      </AnimatePresence>
-    </>
+    </div>
   )
 }

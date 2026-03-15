@@ -7,7 +7,7 @@ export function CharacterPanel() {
   return (
     <div className="character-panel">
       {characters.length === 0 ? (
-        <div className="empty-card">Architect 完成角色设计后，人物档案会在这里持续更新。</div>
+        <div className="empty-card">Architect 完成人物设计后，这里会持续更新人物档案和角色当前状态。</div>
       ) : (
         characters.map((character) => <CharacterCard key={character.name} character={character} />)
       )}

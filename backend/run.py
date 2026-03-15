@@ -59,6 +59,18 @@ def create_app(task_manager: TaskManager | None = None) -> FastAPI:
         )
         return JSONResponse({"task_id": task_id})
 
+    @app.get("/api/tasks")
+    def list_tasks() -> JSONResponse:
+        return JSONResponse({"tasks": manager.list_tasks()})
+
+    @app.post("/api/retry/{task_id}")
+    def retry_task(task_id: str) -> JSONResponse:
+        try:
+            manager.restart_task(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Task not found") from exc
+        return JSONResponse({"task_id": task_id})
+
     @app.get("/api/stream/{task_id}")
     def stream_task(task_id: str) -> StreamingResponse:
         try:

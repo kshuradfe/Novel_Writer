@@ -56,6 +56,20 @@ export interface ActivityLogEntry {
   type: string
 }
 
+export interface TaskSummary {
+  task_id: string
+  title: string
+  premise_preview: string
+  status: TaskStatus
+  phase: AgentPhase
+  current_agent: string
+  current_chapter: number
+  total_chapters: number
+  updated_at?: string
+  created_at?: string
+  error?: string | null
+}
+
 export type AgentPhase =
   | 'idle'
   | 'architecting'

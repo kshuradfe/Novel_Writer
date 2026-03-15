@@ -36,7 +36,8 @@ def _activity_message(event_type: str, data: dict[str, Any]) -> str | None:
             return "Critic 已完成审阅。"
         return f"Critic 审阅完成，评分 {score}。"
     if event_type == "rewriting":
-        return f"Critic 要求重写第 {data.get('chapter', 0)} 章，准备第 {data.get('attempt', 1) + 1} 次尝试。"
+        next_attempt = data.get("attempt", 1) + 1
+        return f"第 {data.get('chapter', 0)} 章触发重写，准备第 {next_attempt} 次尝试。"
     if event_type == "chapter_done":
         return f"第 {data.get('chapter', 0)} 章已完成并落盘。"
     if event_type == "novel_complete":
@@ -115,6 +116,33 @@ class TaskManager:
         self._write_snapshot(record)
         return task_id
 
+    def list_tasks(self) -> list[dict[str, Any]]:
+        summaries: list[dict[str, Any]] = []
+        for state_path in self.output_root.glob("*/state.json"):
+            try:
+                snapshot = json.loads(state_path.read_text(encoding="utf-8"))
+            except json.JSONDecodeError:
+                continue
+
+            summaries.append(
+                {
+                    "task_id": snapshot.get("task_id"),
+                    "title": snapshot.get("title") or "未命名故事",
+                    "premise_preview": (snapshot.get("premise") or "")[:90],
+                    "status": snapshot.get("status", "pending"),
+                    "phase": snapshot.get("phase", "idle"),
+                    "current_agent": snapshot.get("current_agent", ""),
+                    "current_chapter": snapshot.get("current_chapter", 0),
+                    "total_chapters": snapshot.get("total_chapters") or snapshot.get("num_chapters", 0),
+                    "updated_at": snapshot.get("updated_at"),
+                    "created_at": snapshot.get("created_at"),
+                    "error": snapshot.get("error"),
+                }
+            )
+
+        summaries.sort(key=lambda item: item.get("updated_at") or "", reverse=True)
+        return summaries
+
     def start_task(self, task_id: str, **runner_kwargs: Any) -> None:
         if self.runner is None:
             raise RuntimeError("Task runner is not configured.")
@@ -127,6 +155,29 @@ class TaskManager:
         )
         record.thread = thread
         thread.start()
+
+    def restart_task(self, task_id: str) -> None:
+        record = self.get_record(task_id)
+        if record.thread and record.thread.is_alive():
+            return
+        snapshot = self.get_snapshot(task_id)
+        resume = (record.task_dir / "memory.json").exists()
+        self.update_snapshot(
+            task_id,
+            status="pending",
+            phase="idle",
+            current_agent="",
+            streaming_text="",
+            error=None,
+            status_message="任务已重新加入队列。",
+        )
+        self.start_task(
+            task_id,
+            premise=snapshot["premise"],
+            num_chapters=snapshot["num_chapters"],
+            style_hint=snapshot.get("style_hint", ""),
+            resume=resume,
+        )
 
     def get_record(self, task_id: str) -> TaskRecord:
         with self.lock:

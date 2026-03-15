@@ -36,7 +36,7 @@ export function ChapterList() {
       </div>
       <div className="chapter-list">
         {completedChapters.length === 0 && (
-          <div className="empty-card">章节完成后会在这里归档，点击即可展开查看整章正文。</div>
+          <div className="empty-card">章节完成后会在这里归档，点击条目即可展开查看整章正文。</div>
         )}
         {completedChapters.map((chapter) => {
           const isOpen = expanded === chapter.chapter_num

@@ -7,32 +7,32 @@ function phaseMeta(phase: string) {
     case 'architecting':
       return {
         title: 'Architect 正在规划全书',
-        detail: '当前会生成章节大纲、人物弧线与伏笔回收路径。这一步通常比正文输出更安静，但系统仍在工作。',
+        detail: '当前会生成章节大纲、人物弧线和伏笔结构。这一步通常比较安静，但系统仍在稳定工作。',
       }
     case 'writing':
       return {
-        title: 'Writer 正在写作',
-        detail: '如果流式正文还没出现，通常表示模型刚开始生成段落，几秒后会逐字推送到正文窗口。',
+        title: 'Writer 正在创作正文',
+        detail: '如果正文还没有开始流式输出，通常是模型刚进入生成阶段，稍后就会逐字出现。',
       }
     case 'critiquing':
       return {
         title: 'Critic 正在审稿',
-        detail: '正在检查人物一致性、逻辑矛盾、伏笔回收与文风偏差。',
+        detail: '系统正在检查人物一致性、伏笔回收、逻辑闭环与文风稳定性。',
       }
     case 'rewriting':
       return {
-        title: 'Writer 正在重写',
-        detail: 'Critic 给出了问题清单，系统正在按建议重写当前章节。',
+        title: 'Writer 正在重写当前章节',
+        detail: 'Critic 已提出问题，系统正在按修订意见重写本章。',
       }
     case 'done':
       return {
-        title: '小说生成完成',
-        detail: '你现在可以展开历史章节查看正文，或使用导出接口下载 Markdown 文件。',
+        title: '本次生成已完成',
+        detail: '你可以继续查看历史章节，也可以开启一个新故事。',
       }
     default:
       return {
-        title: '等待任务启动',
-        detail: '填写故事设定、章节数和风格提示后，点击开始创作即可启动整套多智能体流程。',
+        title: '选择一个任务开始工作',
+        detail: '在左侧可以新建故事，也可以从最近任务中重新打开或继续之前的生成。',
       }
   }
 }
@@ -58,6 +58,7 @@ export function StatusBoard() {
   const activityLog = useNovelStore((state) => state.activityLog)
   const errorMessage = useNovelStore((state) => state.errorMessage)
   const updatedAt = useNovelStore((state) => state.updatedAt)
+  const premise = useNovelStore((state) => state.premise)
 
   const meta = useMemo(() => phaseMeta(phase), [phase])
 
@@ -65,9 +66,10 @@ export function StatusBoard() {
     <section className="status-board">
       <div className="status-summary">
         <div>
-          <div className="eyebrow">系统状态</div>
+          <div className="eyebrow">System Status</div>
           <h2>{meta.title}</h2>
           <p>{statusMessage || meta.detail}</p>
+          <p className="status-premise">{premise || '尚未选择任务。创建新故事后，这里会显示当前故事设定。'}</p>
         </div>
         <div className="status-grid">
           <div className="status-tile">
@@ -99,9 +101,9 @@ export function StatusBoard() {
       )}
 
       <div className="status-activity">
-        <div className="eyebrow">运行轨迹</div>
+        <div className="eyebrow">Activity</div>
         {activityLog.length === 0 ? (
-          <div className="empty-card">启动后，这里会持续记录每个 Agent 的动作与阶段切换。</div>
+          <div className="empty-card">任务启动后，这里会持续记录各个 Agent 的阶段变化与关键动作。</div>
         ) : (
           <div className="activity-list">
             {activityLog

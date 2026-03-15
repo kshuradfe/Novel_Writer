@@ -44,7 +44,7 @@ export function StreamingText() {
           >
             {streamingText ||
               (phase === 'architecting'
-                ? 'Architect 正在规划蓝图，正文将在蓝图完成后开始流式输出。'
+                ? 'Architect 正在规划蓝图，正文会在蓝图完成后自动开始流式输出。'
                 : 'Writer 正在准备落笔...')}
             {phase === 'writing' && <span className="cursor" />}
           </motion.div>

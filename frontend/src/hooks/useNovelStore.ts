@@ -20,6 +20,8 @@ interface NovelStore {
   phase: AgentPhase
   currentAgent: string
   statusMessage: string
+  premise: string
+  styleHint: string
   title: string
   genre: string
   totalChapters: number
@@ -59,7 +61,9 @@ const initialState = {
   taskStatus: 'pending' as TaskStatus,
   phase: 'idle' as AgentPhase,
   currentAgent: '',
-  statusMessage: '输入故事设定后即可开始生成。',
+  statusMessage: '在左侧创建一个新故事，或从最近任务中继续。',
+  premise: '',
+  styleHint: '',
   title: 'Novel Agent',
   genre: '',
   totalChapters: 0,
@@ -107,7 +111,7 @@ function eventMessage(event: SSEEvent): string | null {
     case 'novel_complete':
       return '整部小说已生成完成，可以导出 Markdown。'
     case 'error':
-      return '任务发生错误，请查看错误详情。'
+      return '任务发生错误，请查看详细错误信息。'
     default:
       return null
   }
@@ -130,6 +134,8 @@ export const useNovelStore = create<NovelStore>((set) => ({
       phase: snapshot.phase,
       currentAgent: snapshot.current_agent,
       statusMessage: snapshot.status_message || state.statusMessage,
+      premise: snapshot.premise,
+      styleHint: snapshot.style_hint,
       title: snapshot.title || state.title,
       genre: snapshot.genre,
       totalChapters: snapshot.total_chapters || snapshot.num_chapters,
@@ -142,9 +148,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
       stats: snapshot.stats || emptyStats,
       latestReview: snapshot.latest_review,
       errorMessage: snapshot.error,
-      activityLog: snapshot.activity_log?.length
-        ? snapshot.activity_log
-        : state.activityLog,
+      activityLog: snapshot.activity_log?.length ? snapshot.activity_log : state.activityLog,
       createdAt: snapshot.created_at || state.createdAt,
       updatedAt: snapshot.updated_at || state.updatedAt,
       streamSessionId: state.streamSessionId + 1,

@@ -30,7 +30,12 @@ function formatUpdateTime(value: string | null) {
   })
 }
 
-export function TopBar() {
+type TopBarProps = {
+  onCreateNew: () => void
+  onBrowseTasks: () => void
+}
+
+export function TopBar({ onCreateNew, onBrowseTasks }: TopBarProps) {
   const title = useNovelStore((state) => state.title)
   const genre = useNovelStore((state) => state.genre)
   const currentAgent = useNovelStore((state) => state.currentAgent)
@@ -50,14 +55,14 @@ export function TopBar() {
     <header className="topbar">
       <div className="brand-block">
         <h1>{title}</h1>
-        <p>{genre || '多智能体长篇小说生成系统'}</p>
+        <p>{genre || '多智能体长篇小说生成工作台'}</p>
       </div>
 
       <div className="progress-wrap">
         <div className="progress-head">
           <strong>{phaseLabel(phase)}</strong>
           <span className="progress-label">
-            第 {currentChapter || 0} 章 / 共 {progressMax} 章
+            第 {currentChapter || 0} 章 / 共 {totalChapters || 0} 章
           </span>
         </div>
         <div className="progress-track">
@@ -71,6 +76,12 @@ export function TopBar() {
       </div>
 
       <div className="agent-status">
+        <button type="button" className="ghost-button" onClick={onCreateNew}>
+          新建故事
+        </button>
+        <button type="button" className="ghost-button" onClick={onBrowseTasks}>
+          最近任务
+        </button>
         <motion.span
           className="agent-pill"
           animate={{ opacity: [1, 0.45, 1] }}
