@@ -34,6 +34,15 @@ def extract_outer_json_object(text: str) -> str:
     return stripped
 
 
+def extract_outer_json_array(text: str) -> str:
+    stripped = strip_code_fences(text)
+    start = stripped.find("[")
+    end = stripped.rfind("]")
+    if start != -1 and end != -1 and end > start:
+        return stripped[start : end + 1]
+    return stripped
+
+
 def normalize_common_json_issues(text: str) -> str:
     fixed = text
     fixed = fixed.replace("\u201c", '"').replace("\u201d", '"')
@@ -131,3 +140,26 @@ def parse_json_block(text: str) -> dict[str, Any]:
             except json.JSONDecodeError:
                 balanced = close_truncated_json(truncated)
                 return json.loads(balanced)
+
+
+def parse_json_array(text: str) -> list[Any]:
+    candidate = extract_outer_json_array(text)
+    try:
+        value = json.loads(candidate)
+    except json.JSONDecodeError:
+        repaired = normalize_common_json_issues(candidate)
+        try:
+            value = json.loads(repaired)
+        except json.JSONDecodeError:
+            truncated = truncation_repair(repaired)
+            try:
+                value = json.loads(truncated)
+            except json.JSONDecodeError:
+                balanced = close_truncated_json(truncated)
+                value = json.loads(balanced)
+
+    if isinstance(value, list):
+        return value
+    if isinstance(value, dict) and isinstance(value.get("items"), list):
+        return value["items"]
+    raise ValueError("Expected a JSON array response.")
