@@ -14,8 +14,8 @@ load_dotenv(BASE_DIR / ".env")
 OUTPUT_ROOT = Path(os.getenv("NOVEL_AGENT_OUTPUT_ROOT", BASE_DIR / "output" / "tasks"))
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "claude-opus-4-5")
-MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "claude-sonnet-4-5")
+MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "claude-sonnet-4-5")
+MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "claude-haiku-4-5")
 
 STYLE_PROMPT = """
 你是一位掌握多种文学流派的专业小说作家，能够根据指定风格锚点进行精准的文体模仿与创作。

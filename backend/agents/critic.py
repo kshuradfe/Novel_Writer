@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
-from backend.agents.common import parse_json_block, response_text
+from backend.agents.common import parse_json_block, response_text, strip_code_fences
 from backend.memory.store import NovelMemory
 
 
@@ -84,6 +84,50 @@ CRITIC_SYSTEM_PROMPT = """
 """.strip()
 
 
+REVIEW_SCHEMA_HINT = """
+{
+  "pass": true,
+  "score": 0.0,
+  "issues": [
+    {
+      "type": "character | foreshadow | logic | style | timeline",
+      "severity": "minor | major",
+      "location": "",
+      "description": "",
+      "suggestion": ""
+    }
+  ],
+  "resolved_foreshadows": ["F001"],
+  "unresolved_expected": ["F002"],
+  "accidental_new_foreshadows": [""],
+  "praise": ""
+}
+""".strip()
+
+
+def _repair_review_text(client: Any, invalid_text: str) -> str:
+    response = client.messages.create(
+        model=config.MODEL_STRONG,
+        max_tokens=config.TOKEN_CRITIC,
+        system=(
+            "你是 JSON 修复器。"
+            "请将用户提供的审稿结果修复为一个合法 JSON 对象。"
+            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+        ),
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "请将下面这段审稿输出修复成合法 JSON。\n"
+                    f"目标结构：{REVIEW_SCHEMA_HINT}\n\n"
+                    f"原始内容：\n{strip_code_fences(invalid_text)}"
+                ),
+            }
+        ],
+    )
+    return response_text(response)
+
+
 def critique_chapter(client: Any, chapter_text: str, chapter_num: int, memory: NovelMemory) -> dict[str, Any]:
     pending = memory.get_pending_foreshadows(chapter_num)
     pending_text = "\n".join(
@@ -108,4 +152,17 @@ def critique_chapter(client: Any, chapter_text: str, chapter_num: int, memory: N
             }
         ],
     )
-    return parse_json_block(response_text(response))
+
+    raw_text = response_text(response)
+    try:
+        return parse_json_block(raw_text)
+    except Exception as exc:
+        repaired_text = _repair_review_text(client, raw_text)
+        try:
+            return parse_json_block(repaired_text)
+        except Exception as repair_exc:
+            snippet = strip_code_fences(raw_text).strip()[:2000]
+            raise RuntimeError(
+                "Failed to parse critic JSON response.\n"
+                f"Original response snippet:\n{snippet}"
+            ) from repair_exc
