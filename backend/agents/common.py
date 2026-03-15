@@ -38,8 +38,82 @@ def normalize_common_json_issues(text: str) -> str:
     fixed = text
     fixed = fixed.replace("\u201c", '"').replace("\u201d", '"')
     fixed = fixed.replace("\u2018", "'").replace("\u2019", "'")
+    fixed = fixed.replace("“", '"').replace("”", '"')
+    fixed = fixed.replace("‘", "'").replace("’", "'")
     fixed = re.sub(r",(\s*[}\]])", r"\1", fixed)
     return fixed
+
+
+def truncation_repair(text: str) -> str:
+    """Attempt to salvage the last fully closed top-level JSON object."""
+    depth = 0
+    last_valid_pos = -1
+    in_string = False
+    escape_next = False
+
+    for index, char in enumerate(text):
+        if escape_next:
+            escape_next = False
+            continue
+        if char == "\\" and in_string:
+            escape_next = True
+            continue
+        if char == '"' and not escape_next:
+            in_string = not in_string
+            continue
+        if not in_string:
+            if char == "{":
+                depth += 1
+            elif char == "}":
+                depth -= 1
+                if depth == 0:
+                    last_valid_pos = index
+
+    if last_valid_pos > 0:
+        return text[: last_valid_pos + 1]
+    return text
+
+
+def close_truncated_json(text: str) -> str:
+    """Try to close a truncated JSON object by balancing open structures."""
+    cleaned = text.rstrip()
+    if not cleaned:
+        return cleaned
+
+    stack: list[str] = []
+    in_string = False
+    escape_next = False
+
+    for char in cleaned:
+        if escape_next:
+            escape_next = False
+            continue
+        if char == "\\" and in_string:
+            escape_next = True
+            continue
+        if char == '"':
+            in_string = not in_string
+            continue
+        if in_string:
+            continue
+        if char in "{[":
+            stack.append(char)
+        elif char == "}" and stack and stack[-1] == "{":
+            stack.pop()
+        elif char == "]" and stack and stack[-1] == "[":
+            stack.pop()
+
+    while cleaned and cleaned[-1] in {",", ":"}:
+        cleaned = cleaned[:-1].rstrip()
+
+    if in_string:
+        cleaned += '"'
+
+    closing = {"{": "}", "[": "]"}
+    while stack:
+        cleaned += closing[stack.pop()]
+
+    return cleaned
 
 
 def parse_json_block(text: str) -> dict[str, Any]:
@@ -48,4 +122,12 @@ def parse_json_block(text: str) -> dict[str, Any]:
         return json.loads(candidate)
     except json.JSONDecodeError:
         repaired = normalize_common_json_issues(candidate)
-        return json.loads(repaired)
+        try:
+            return json.loads(repaired)
+        except json.JSONDecodeError:
+            truncated = truncation_repair(repaired)
+            try:
+                return json.loads(truncated)
+            except json.JSONDecodeError:
+                balanced = close_truncated_json(truncated)
+                return json.loads(balanced)

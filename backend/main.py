@@ -30,9 +30,17 @@ def get_anthropic_client() -> Any:
 
 
 def _style_prompt(style_hint: str) -> str:
-    if style_hint.strip():
-        return config.STYLE_PROMPT + "\n\n额外风格提示：\n" + style_hint.strip()
-    return config.STYLE_PROMPT
+    base = config.STYLE_PROMPT
+    if not style_hint.strip():
+        return base
+    return (
+        base
+        + "\n\n"
+        + "【本作品的风格锚点 — 在普适准则基础上叠加以下特定风格要求】\n"
+        + style_hint.strip()
+        + "\n\n"
+        + "注意：风格锚点定义创作方向，普适准则是底线，两者同时生效，风格锚点不能凌驾于普适准则之上。"
+    )
 
 
 def _rewrite_notes(issues: list[dict[str, Any]]) -> str:
