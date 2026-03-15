@@ -11,22 +11,11 @@ export function CriticOverlay() {
   }
 
   return (
-    <motion.div
-      className="critic-overlay"
-      initial={{ opacity: 0 }}
-      animate={{ opacity: 1 }}
-      exit={{ opacity: 0 }}
-    >
-      <h3>{phase === 'critiquing' ? 'Critic 审稿中' : 'Writer 重写中'}</h3>
-      {latestReview?.issues?.length ? (
-        <ul>
-          {latestReview.issues.slice(0, 3).map((issue, index) => (
-            <li key={`${issue.type}-${index}`}>{issue.description}</li>
-          ))}
-        </ul>
-      ) : (
-        <p>正在核对人物一致性、伏笔回收、章节逻辑与文风稳定性。</p>
-      )}
+    <motion.div className="review-overlay" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
+      <div className="review-badge">
+        {phase === 'critiquing' ? 'Critic 审稿中' : 'Writer 重写中'}
+        {latestReview?.issues?.[0] && <span className="review-hint"> · {latestReview.issues[0].type}</span>}
+      </div>
     </motion.div>
   )
 }

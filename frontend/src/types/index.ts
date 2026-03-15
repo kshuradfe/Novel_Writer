@@ -27,8 +27,9 @@ export interface CompletedChapter {
 }
 
 export interface Issue {
-  type: 'character' | 'foreshadow' | 'logic' | 'style'
+  type: 'character' | 'foreshadow' | 'logic' | 'style' | 'timeline'
   severity: 'minor' | 'major'
+  location?: string
   description: string
   suggestion: string
 }
@@ -38,6 +39,8 @@ export interface CriticReview {
   score: number
   issues: Issue[]
   resolved_foreshadows: string[]
+  unresolved_expected?: string[]
+  accidental_new_foreshadows?: string[]
   praise?: string
 }
 

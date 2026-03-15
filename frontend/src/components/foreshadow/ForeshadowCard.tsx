@@ -25,30 +25,20 @@ export function ForeshadowCard({ item }: { item: ForeshadowItem }) {
   }, [item.resolved])
 
   return (
-    <motion.div
-      className={`foreshadow-card ${item.resolved ? 'resolved' : ''}`}
-      initial={{ opacity: 0, y: 8 }}
-      animate={{ opacity: item.resolved ? 0.55 : 1, y: 0 }}
-      transition={{ duration: 0.25 }}
-    >
-      <span className={`foreshadow-accent ${item.resolved ? 'done' : ''}`} />
-      <div className="foreshadow-card-body">
-        <div className="mono">{item.id}</div>
-        <p>{item.content}</p>
-        <small>
-          埋设：第 {item.planted_chapter} 章 | 回收：第 {item.resolve_chapter} 章
-        </small>
+    <div className="foreshadow-item">
+      <span className={`foreshadow-dot ${item.resolved ? 'resolved' : ''}`} />
+      <span className="foreshadow-id">{item.id}</span>
+      <div className="foreshadow-copy">
+        <div className="foreshadow-content">{item.content}</div>
+        <div className="foreshadow-meta">
+          第 {item.planted_chapter} 章埋设 · 第 {item.resolve_chapter} 章回收
+        </div>
       </div>
       {item.resolved && (
-        <motion.span
-          className="stamp"
-          variants={stampVariants}
-          initial={animateStamp ? 'hidden' : false}
-          animate="visible"
-        >
+        <motion.span className="foreshadow-stamp" variants={stampVariants} initial={animateStamp ? 'hidden' : false} animate="visible">
           ✓
         </motion.span>
       )}
-    </motion.div>
+    </div>
   )
 }

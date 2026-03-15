@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import shutil
 import threading
 import uuid
 from collections import deque
@@ -178,6 +179,22 @@ class TaskManager:
             style_hint=snapshot.get("style_hint", ""),
             resume=resume,
         )
+
+    def delete_task(self, task_id: str) -> None:
+        with self.lock:
+            record = self.tasks.get(task_id)
+
+        if record and record.thread and record.thread.is_alive():
+            raise RuntimeError("Cannot delete a running task.")
+
+        task_dir = self.task_dir(task_id)
+        if not task_dir.exists():
+            raise KeyError(task_id)
+
+        with self.lock:
+            self.tasks.pop(task_id, None)
+
+        shutil.rmtree(task_dir)
 
     def get_record(self, task_id: str) -> TaskRecord:
         with self.lock:

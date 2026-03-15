@@ -42,6 +42,17 @@ class ApiTests(unittest.TestCase):
             self.assertEqual(export_response.status_code, 200)
             self.assertIn("text/markdown", export_response.headers["content-type"])
 
+    def test_delete_task_endpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as tempdir:
+            manager = TaskManager(output_root=Path(tempdir), runner=lambda **kwargs: None)
+            task_id = manager.create_task("待删除任务", 1, "")
+            app = create_app(manager)
+            client = TestClient(app)
+
+            delete_response = client.delete(f"/api/tasks/{task_id}")
+            self.assertEqual(delete_response.status_code, 200)
+            self.assertFalse((Path(tempdir) / task_id).exists())
+
 
 if __name__ == "__main__":
     unittest.main()

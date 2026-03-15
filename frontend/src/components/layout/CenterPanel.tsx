@@ -1,13 +1,23 @@
+import { SetupScreen } from '../setup/SetupScreen'
 import { ChapterList } from '../writer/ChapterList'
 import { StreamingText } from '../writer/StreamingText'
-import { StatusBoard } from './StatusBoard'
 
-export function CenterPanel() {
+type CenterPanelProps = {
+  showSetup: boolean
+  onStart: () => void
+}
+
+export function CenterPanel({ showSetup, onStart }: CenterPanelProps) {
   return (
-    <main className="panel panel-center">
-      <StatusBoard />
-      <StreamingText />
-      <ChapterList />
+    <main className="content-column">
+      {showSetup ? (
+        <SetupScreen onStart={onStart} />
+      ) : (
+        <>
+          <StreamingText />
+          <ChapterList />
+        </>
+      )}
     </main>
   )
 }

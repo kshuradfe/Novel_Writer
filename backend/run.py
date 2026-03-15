@@ -63,6 +63,16 @@ def create_app(task_manager: TaskManager | None = None) -> FastAPI:
     def list_tasks() -> JSONResponse:
         return JSONResponse({"tasks": manager.list_tasks()})
 
+    @app.delete("/api/tasks/{task_id}")
+    def delete_task(task_id: str) -> JSONResponse:
+        try:
+            manager.delete_task(task_id)
+        except KeyError as exc:
+            raise HTTPException(status_code=404, detail="Task not found") from exc
+        except RuntimeError as exc:
+            raise HTTPException(status_code=409, detail=str(exc)) from exc
+        return JSONResponse({"task_id": task_id, "deleted": True})
+
     @app.post("/api/retry/{task_id}")
     def retry_task(task_id: str) -> JSONResponse:
         try:

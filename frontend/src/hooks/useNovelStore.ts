@@ -42,6 +42,7 @@ interface NovelStore {
   setTaskId: (taskId: string | null) => void
   setConnectionState: (connectionState: ConnectionState) => void
   setChapterText: (chapterNum: number, text: string) => void
+  setTaskMissing: (message: string) => void
   hydrateFromStatus: (snapshot: TaskStatusSnapshot) => void
   handleSSEEvent: (event: SSEEvent) => void
   reset: () => void
@@ -61,7 +62,7 @@ const initialState = {
   taskStatus: 'pending' as TaskStatus,
   phase: 'idle' as AgentPhase,
   currentAgent: '',
-  statusMessage: '在左侧创建一个新故事，或从最近任务中继续。',
+  statusMessage: '在左侧打开已有任务，或新建一个故事开始创作。',
   premise: '',
   styleHint: '',
   title: 'Novel Agent',
@@ -95,9 +96,9 @@ function appendActivity(
 function eventMessage(event: SSEEvent): string | null {
   switch (event.type) {
     case 'architect_start':
-      return 'Architect 正在规划故事蓝图、人物弧线与伏笔结构。'
+      return 'Architect 正在规划全书蓝图。'
     case 'architect_done':
-      return '蓝图完成，Writer 即将开始正文创作。'
+      return '蓝图已完成，Writer 即将开始正文创作。'
     case 'writing_start':
       return `Writer 正在撰写第 ${event.data.chapter} 章。`
     case 'critic_start':
@@ -105,11 +106,11 @@ function eventMessage(event: SSEEvent): string | null {
     case 'critic_done':
       return `Critic 已完成第 ${event.data.chapter} 章审阅。`
     case 'rewriting':
-      return `第 ${event.data.chapter} 章触发重写，正在准备第 ${event.data.attempt + 1} 次尝试。`
+      return `第 ${event.data.chapter} 章触发重写，准备第 ${event.data.attempt + 1} 次尝试。`
     case 'chapter_done':
-      return `第 ${event.data.chapter} 章已完成并写入历史章节。`
+      return `第 ${event.data.chapter} 章已完成并归档。`
     case 'novel_complete':
-      return '整部小说已生成完成，可以导出 Markdown。'
+      return '整部小说已生成完成。'
     case 'error':
       return '任务发生错误，请查看详细错误信息。'
     default:
@@ -127,6 +128,13 @@ export const useNovelStore = create<NovelStore>((set) => ({
         chapter.chapter_num === chapterNum ? { ...chapter, text } : chapter,
       ),
     })),
+  setTaskMissing: (message) =>
+    set(() => ({
+      ...initialState,
+      statusMessage: message,
+      errorMessage: message,
+      updatedAt: new Date().toISOString(),
+    })),
   hydrateFromStatus: (snapshot) =>
     set((state) => ({
       taskId: snapshot.task_id,
@@ -136,7 +144,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
       statusMessage: snapshot.status_message || state.statusMessage,
       premise: snapshot.premise,
       styleHint: snapshot.style_hint,
-      title: snapshot.title || state.title,
+      title: snapshot.title || 'Novel Agent',
       genre: snapshot.genre,
       totalChapters: snapshot.total_chapters || snapshot.num_chapters,
       currentChapter: snapshot.current_chapter,
@@ -254,6 +262,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
           return {
             phase: 'writing',
             currentAgent: 'Writer',
+            currentChapter: event.data.chapter,
             statusMessage: message ?? state.statusMessage,
             streamingText: '',
             isStreaming: false,
