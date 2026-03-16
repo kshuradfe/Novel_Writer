@@ -12,7 +12,7 @@ class NovelMemoryTests(unittest.TestCase):
         self.memory = NovelMemory(
             title="测试小说",
             theme="命运与选择",
-            genre="悬疑",
+            genre="悬疑推理",
             outline=[{"chapter": 1, "title": "开端"}],
             foreshadows=[
                 ForeshadowItem(
@@ -43,28 +43,49 @@ class NovelMemoryTests(unittest.TestCase):
         self.assertEqual(stats["resolved_foreshadows"], 1)
         self.assertEqual(stats["pending_foreshadows"], 0)
 
-    def test_recent_context_and_writer_context(self) -> None:
+    def test_recent_context_and_writer_context_include_state_memory(self) -> None:
         self.memory.add_chapter(
             ChapterSummary(
                 chapter_num=1,
                 title="开端",
-                summary="林舟回乡。",
+                summary="林舟回乡后发现旧案留下的异常痕迹。",
                 key_events=["回到故乡", "发现黑伞"],
                 mood="压抑",
+                suspicion_threads=["林舟开始怀疑沈默在隐瞒当年的目击经历"],
+                active_lies=["沈默谎称自己从未见过那把黑伞"],
             )
         )
-        self.assertIn("林舟回乡", self.memory.get_recent_context())
+        recent_context = self.memory.get_recent_context()
+        self.assertIn("林舟回乡后发现旧案", recent_context)
+        self.assertIn("怀疑关系", recent_context)
+        self.assertIn("谎言与隐瞒", recent_context)
+
         writer_context = self.memory.to_writer_context()
         self.assertIn("林舟", writer_context)
-        self.assertIn("F001", writer_context)
+        self.assertIn("近期剧情", writer_context)
+        self.assertIn("沈默谎称自己从未见过那把黑伞", writer_context)
 
-    def test_save_and_load_round_trip(self) -> None:
+    def test_save_and_load_round_trip_preserves_state_memory(self) -> None:
+        self.memory.add_chapter(
+            ChapterSummary(
+                chapter_num=1,
+                title="开端",
+                summary="摘要",
+                key_events=["事件"],
+                mood="平静",
+                suspicion_threads=["林舟怀疑唐雨与旧案有关"],
+                active_lies=["唐雨隐瞒了她认识死者的事实"],
+            )
+        )
+
         with tempfile.TemporaryDirectory() as tempdir:
             target = Path(tempdir) / "memory.json"
             self.memory.save(str(target))
             loaded = NovelMemory.load(str(target))
             self.assertEqual(loaded.title, self.memory.title)
             self.assertEqual(loaded.foreshadows[0].id, "F001")
+            self.assertEqual(loaded.chapters[0].suspicion_threads[0], "林舟怀疑唐雨与旧案有关")
+            self.assertEqual(loaded.chapters[0].active_lies[0], "唐雨隐瞒了她认识死者的事实")
 
 
 if __name__ == "__main__":

@@ -8,30 +8,49 @@ from backend.memory.store import ChapterSummary
 
 
 SUMMARIZER_SYSTEM_PROMPT = """
-你是一位专业的文学档案员，负责为长篇小说的每一章生成精确的叙事摘要。
-这份摘要将被后续章节的 Writer Agent 作为“近期剧情上下文”使用，
-因此它必须捕捉对后续创作最有价值的信息，而不仅仅是复述情节。
+你是一位专业的“状态记忆编辑”，负责为长篇小说的每一章生成可供后续章节继续写作的记忆卡。
+你的重点不是做流水账式剧情总结，而是提炼“后面继续写时最不能忘的状态”。
 
-【摘要的核心价值】
-一份好的章节摘要应该让下一章的作者能够：
-1. 准确把握当前的叙事张力和悬而未决的问题
-2. 了解关键人物此刻的动机和心理状态
-3. 知道哪些信息已经被读者知晓，哪些仍然被隐藏
-4. 感受到本章建立的情绪基调，以便自然承接下一章
+【你的核心任务】
+除了记录发生了什么，更要记录：
+1. 谁现在在怀疑谁、误解谁、回避谁
+2. 谁在本章说了谎、隐瞒了什么、伪装了什么
+3. 哪些紧张关系、未解问题、立场变化，会直接影响下一章的写法
+4. 读者目前知道什么，不知道什么
 
-【摘要撰写标准】
-- summary（100字以内）：必须包含本章核心事件、关键转折，以及章末仍在悬挂的张力
-- key_events（最多3条）：每条都必须是会影响后续章节的具体事件
-- mood（一个词或短语）：描述本章基调，避免空泛词汇
+【写作标准】
+- summary：100字以内，压缩本章最重要的推进、转折与章末张力
+- key_events：最多 3 条，只保留会影响后续章节的事件
+- mood：一个词或短语，供下章承接气氛
+- suspicion_threads：最多 4 条，写清“谁对谁产生了什么怀疑/判断”
+- active_lies：最多 4 条，写清“谁撒了什么谎、隐瞒了什么、假装了什么”
 
-【输出要求】
-只输出合法 JSON，不要输出 Markdown、注释或额外说明：
-{"summary": "", "key_events": ["", "", ""], "mood": ""}
+【重要原则】
+- 以“后续 Writer 必须记住什么”为标准，而不是以“本章发生了多少事”为标准
+- 关系状态、谎言、误会、立场偏移，优先级高于次要情节
+- 不要写空泛评论，不要解释主题，不要做文学赏析
+- 若本章没有明确怀疑关系或谎言，可输出空数组
+
+【输出格式】
+只输出合法 JSON：
+{
+  "summary": "",
+  "key_events": ["", "", ""],
+  "mood": "",
+  "suspicion_threads": ["A怀疑B...", "..."],
+  "active_lies": ["X谎称...", "..."]
+}
 """.strip()
 
 
 SUMMARY_SCHEMA_HINT = """
-{"summary": "", "key_events": ["", "", ""], "mood": ""}
+{
+  "summary": "",
+  "key_events": ["", "", ""],
+  "mood": "",
+  "suspicion_threads": ["A怀疑B...", "..."],
+  "active_lies": ["X谎称...", "..."]
+}
 """.strip()
 
 
@@ -40,16 +59,16 @@ def _repair_summary_text(client: Any, invalid_text: str) -> str:
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_SUMMARIZER,
         system=(
-            "你是 JSON 修复器。"
-            "请将用户提供的章节摘要修复为一个合法 JSON 对象。"
-            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+            "你是一个 JSON 修复器。"
+            "请把用户提供的章节状态记忆修复为合法 JSON 对象。"
+            "保留原有语义，不要补充说明，不要使用 Markdown，只输出 JSON。"
         ),
         messages=[
             {
                 "role": "user",
                 "content": (
-                    "请把下面这段摘要输出修复成合法 JSON。\n"
-                    f"目标结构：{SUMMARY_SCHEMA_HINT}\n\n"
+                    "请把下面这段章节状态记忆修复成合法 JSON。\n"
+                    f"目标结构：\n{SUMMARY_SCHEMA_HINT}\n\n"
                     f"原始内容：\n{strip_code_fences(invalid_text)}"
                 ),
             }
@@ -58,9 +77,9 @@ def _repair_summary_text(client: Any, invalid_text: str) -> str:
     return response_text(response)
 
 
-def _coerce_key_events(value: Any) -> list[str]:
+def _coerce_list(value: Any, limit: int) -> list[str]:
     if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()][:3]
+        return [str(item).strip() for item in value if str(item).strip()][:limit]
     if isinstance(value, str) and value.strip():
         return [value.strip()]
     return []
@@ -80,7 +99,7 @@ def summarize_chapter(
             {
                 "role": "user",
                 "content": (
-                    f"请为第 {chapter_num} 章《{chapter_title}》生成摘要。\n\n"
+                    f"请为第 {chapter_num} 章《{chapter_title}》生成状态记忆。\n\n"
                     f"章节正文：\n{chapter_text}"
                 ),
             }
@@ -102,8 +121,10 @@ def summarize_chapter(
             ) from repair_exc
 
     summary = str(payload.get("summary", "")).strip()[:100]
-    key_events = _coerce_key_events(payload.get("key_events", []))
+    key_events = _coerce_list(payload.get("key_events", []), 3)
     mood = str(payload.get("mood", "")).strip()
+    suspicion_threads = _coerce_list(payload.get("suspicion_threads", []), 4)
+    active_lies = _coerce_list(payload.get("active_lies", []), 4)
 
     return ChapterSummary(
         chapter_num=chapter_num,
@@ -111,4 +132,6 @@ def summarize_chapter(
         summary=summary,
         key_events=key_events,
         mood=mood,
+        suspicion_threads=suspicion_threads,
+        active_lies=active_lies,
     )
