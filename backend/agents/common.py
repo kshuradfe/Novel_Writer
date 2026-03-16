@@ -47,10 +47,50 @@ def normalize_common_json_issues(text: str) -> str:
     fixed = text
     fixed = fixed.replace("\u201c", '"').replace("\u201d", '"')
     fixed = fixed.replace("\u2018", "'").replace("\u2019", "'")
-    fixed = fixed.replace("“", '"').replace("”", '"')
-    fixed = fixed.replace("‘", "'").replace("’", "'")
     fixed = re.sub(r",(\s*[}\]])", r"\1", fixed)
     return fixed
+
+
+def escape_inner_quotes(text: str) -> str:
+    """Escape stray double quotes that appear inside JSON string values."""
+    result: list[str] = []
+    in_string = False
+    escape_next = False
+
+    for index, char in enumerate(text):
+        if not in_string:
+            result.append(char)
+            if char == '"':
+                in_string = True
+            continue
+
+        if escape_next:
+            result.append(char)
+            escape_next = False
+            continue
+
+        if char == "\\":
+            result.append(char)
+            escape_next = True
+            continue
+
+        if char == '"':
+            next_non_space = ""
+            for next_index in range(index + 1, len(text)):
+                if not text[next_index].isspace():
+                    next_non_space = text[next_index]
+                    break
+
+            if next_non_space in {",", ":", "}", "]"} or next_non_space == "":
+                result.append(char)
+                in_string = False
+            else:
+                result.append('\\"')
+            continue
+
+        result.append(char)
+
+    return "".join(result)
 
 
 def truncation_repair(text: str) -> str:
@@ -125,8 +165,7 @@ def close_truncated_json(text: str) -> str:
     return cleaned
 
 
-def parse_json_block(text: str) -> dict[str, Any]:
-    candidate = extract_outer_json_object(text)
+def _loads_with_repairs(candidate: str) -> Any:
     try:
         return json.loads(candidate)
     except json.JSONDecodeError:
@@ -134,30 +173,27 @@ def parse_json_block(text: str) -> dict[str, Any]:
         try:
             return json.loads(repaired)
         except json.JSONDecodeError:
-            truncated = truncation_repair(repaired)
+            escaped = escape_inner_quotes(repaired)
             try:
-                return json.loads(truncated)
+                return json.loads(escaped)
             except json.JSONDecodeError:
-                balanced = close_truncated_json(truncated)
-                return json.loads(balanced)
+                truncated = truncation_repair(escaped)
+                try:
+                    return json.loads(truncated)
+                except json.JSONDecodeError:
+                    balanced = close_truncated_json(truncated)
+                    return json.loads(balanced)
+
+
+def parse_json_block(text: str) -> dict[str, Any]:
+    value = _loads_with_repairs(extract_outer_json_object(text))
+    if not isinstance(value, dict):
+        raise ValueError("Expected a JSON object response.")
+    return value
 
 
 def parse_json_array(text: str) -> list[Any]:
-    candidate = extract_outer_json_array(text)
-    try:
-        value = json.loads(candidate)
-    except json.JSONDecodeError:
-        repaired = normalize_common_json_issues(candidate)
-        try:
-            value = json.loads(repaired)
-        except json.JSONDecodeError:
-            truncated = truncation_repair(repaired)
-            try:
-                value = json.loads(truncated)
-            except json.JSONDecodeError:
-                balanced = close_truncated_json(truncated)
-                value = json.loads(balanced)
-
+    value = _loads_with_repairs(extract_outer_json_array(text))
     if isinstance(value, list):
         return value
     if isinstance(value, dict) and isinstance(value.get("items"), list):
