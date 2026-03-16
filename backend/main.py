@@ -21,14 +21,77 @@ from backend.memory.vector_store import build_vector_store
 from backend.task_manager import TaskManager
 
 
-def get_anthropic_client() -> Any:
-    if not config.ANTHROPIC_API_KEY:
-        raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
+def provider_for_model(model: str) -> str:
+    normalized = model.strip().lower()
+    if normalized.startswith("claude"):
+        return "anthropic"
+    if "minimax" in normalized:
+        return "minimax"
+    raise RuntimeError(f"Unsupported model provider for model: {model}")
+
+
+class RoutedMessages:
+    def __init__(self, provider_clients: dict[str, Any]) -> None:
+        self.provider_clients = provider_clients
+
+    def _client_for_model(self, model: str) -> Any:
+        provider = provider_for_model(model)
+        client = self.provider_clients.get(provider)
+        if client is None:
+            if provider == "minimax":
+                raise RuntimeError("MINIMAX_API_KEY is not configured.")
+            raise RuntimeError("ANTHROPIC_API_KEY is not configured.")
+        return client
+
+    def create(self, **kwargs: Any) -> Any:
+        model = str(kwargs.get("model", "")).strip()
+        client = self._client_for_model(model)
+        return client.messages.create(**kwargs)
+
+    def stream(self, **kwargs: Any) -> Any:
+        model = str(kwargs.get("model", "")).strip()
+        client = self._client_for_model(model)
+        return client.messages.stream(**kwargs)
+
+
+class RoutedClient:
+    def __init__(self, provider_clients: dict[str, Any]) -> None:
+        self.messages = RoutedMessages(provider_clients)
+
+
+def _build_provider_clients() -> dict[str, Any]:
     try:
         from anthropic import Anthropic
     except ImportError as exc:
         raise RuntimeError("anthropic package is not installed.") from exc
-    return Anthropic(api_key=config.ANTHROPIC_API_KEY)
+
+    provider_clients: dict[str, Any] = {}
+
+    if config.ANTHROPIC_API_KEY:
+        kwargs: dict[str, Any] = {"api_key": config.ANTHROPIC_API_KEY}
+        if config.ANTHROPIC_BASE_URL:
+            kwargs["base_url"] = config.ANTHROPIC_BASE_URL
+        provider_clients["anthropic"] = Anthropic(**kwargs)
+
+    if config.MINIMAX_API_KEY:
+        kwargs = {"api_key": config.MINIMAX_API_KEY}
+        if config.MINIMAX_BASE_URL:
+            kwargs["base_url"] = config.MINIMAX_BASE_URL
+        provider_clients["minimax"] = Anthropic(**kwargs)
+
+    return provider_clients
+
+
+def get_llm_client() -> Any:
+    provider_clients = _build_provider_clients()
+    required_providers = {provider_for_model(config.MODEL_STRONG), provider_for_model(config.MODEL_FAST)}
+
+    missing = [provider for provider in required_providers if provider not in provider_clients]
+    if missing:
+        missing_names = ", ".join(sorted(missing))
+        raise RuntimeError(f"Missing API credentials for provider(s): {missing_names}")
+
+    return RoutedClient(provider_clients)
 
 
 def _style_prompt(style_hint: str) -> str:
@@ -65,7 +128,7 @@ def generate_novel(
     llm_client: Any | None = None,
     web_research_enabled: bool | None = None,
 ) -> None:
-    client = llm_client or get_anthropic_client()
+    client = llm_client or get_llm_client()
     vector_store = build_vector_store(enabled=False)
     style_prompt = _style_prompt(style_hint)
     use_web_research = config.ENABLE_WEB_RESEARCH if web_research_enabled is None else web_research_enabled

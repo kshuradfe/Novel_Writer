@@ -14,8 +14,11 @@ load_dotenv(BASE_DIR / ".env")
 OUTPUT_ROOT = Path(os.getenv("NOVEL_AGENT_OUTPUT_ROOT", BASE_DIR / "output" / "tasks"))
 
 ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
-MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "claude-opus-4-5")
-MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "claude-sonnet-4-5")
+ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or None
+MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY")
+MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimaxi.com/anthropic").strip() or None
+MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "MiniMax M2.5")
+MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "claude-haiku-4-5")
 
 STYLE_PROMPT = """
 你是一位掌握多种文学流派的专业小说作家，能够根据指定风格锚点进行精准的文体模仿与创作。
@@ -47,9 +50,9 @@ MAX_CRITIC_RETRIES = int(os.getenv("NOVEL_AGENT_MAX_CRITIC_RETRIES", "2"))
 
 TOKEN_ARCHITECT = int(os.getenv("NOVEL_AGENT_TOKEN_ARCHITECT", "8192"))
 TOKEN_WRITER = int(os.getenv("NOVEL_AGENT_TOKEN_WRITER", "6000"))
-TOKEN_CRITIC = int(os.getenv("NOVEL_AGENT_TOKEN_CRITIC", "2048"))
-TOKEN_CHARACTER = int(os.getenv("NOVEL_AGENT_TOKEN_CHARACTER", "1024"))
-TOKEN_SUMMARIZER = int(os.getenv("NOVEL_AGENT_TOKEN_SUMMARIZER", "512"))
+TOKEN_CRITIC = int(os.getenv("NOVEL_AGENT_TOKEN_CRITIC", "4096"))
+TOKEN_CHARACTER = int(os.getenv("NOVEL_AGENT_TOKEN_CHARACTER", "2048"))
+TOKEN_SUMMARIZER = int(os.getenv("NOVEL_AGENT_TOKEN_SUMMARIZER", "2048"))
 TOKEN_ANALYZER = int(os.getenv("NOVEL_AGENT_TOKEN_ANALYZER", "2048"))
 TOKEN_RESEARCH_SYNTHESIS = int(os.getenv("NOVEL_AGENT_TOKEN_RESEARCH_SYNTHESIS", "2048"))
 
