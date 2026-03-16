@@ -11,7 +11,9 @@ if __package__ in {None, ""}:
 from backend import config
 from backend.agents.architect import build_blueprint
 from backend.agents.character import update_characters
+from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
+from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
 from backend.agents.writer import write_chapter
 from backend.memory.store import NovelMemory
@@ -36,10 +38,10 @@ def _style_prompt(style_hint: str) -> str:
     return (
         base
         + "\n\n"
-        + "【本作品的风格锚点 — 在普适准则基础上叠加以下特定风格要求】\n"
+        + "【本作品的风格锚点】\n"
         + style_hint.strip()
         + "\n\n"
-        + "注意：风格锚点定义创作方向，普适准则是底线，两者同时生效，风格锚点不能凌驾于普适准则之上。"
+        + "注意：风格锚点定义创作方向，普适叙事准则是底线，两者同时生效，风格锚点不能凌驾于底线之上。"
     )
 
 
@@ -61,17 +63,49 @@ def generate_novel(
     style_hint: str = "",
     resume: bool = False,
     llm_client: Any | None = None,
+    web_research_enabled: bool | None = None,
 ) -> None:
     client = llm_client or get_anthropic_client()
     vector_store = build_vector_store(enabled=False)
     style_prompt = _style_prompt(style_hint)
+    use_web_research = config.ENABLE_WEB_RESEARCH if web_research_enabled is None else web_research_enabled
 
     try:
         memory = task_manager.load_memory(task_id) if resume else None
         if memory is None:
             memory = NovelMemory()
+
+            task_manager.emit(task_id, "analysis_start")
+            analysis = analyze_story(client, premise, num_chapters, style_hint)
+            memory.story_analysis = analysis
+            task_manager.save_story_analysis(task_id, analysis)
+            task_manager.persist_memory(task_id, memory)
+            task_manager.emit(task_id, "analysis_done", {"story_analysis": analysis})
+
+            task_manager.emit(task_id, "research_start")
+            craft_research, notes = research_story_craft(client, analysis, use_web=use_web_research)
+            notes_path = task_manager.save_research_notes(task_id, notes)
+            memory.craft_research = craft_research
+            task_manager.persist_memory(task_id, memory)
+            task_manager.emit(
+                task_id,
+                "research_done",
+                {
+                    "story_analysis": analysis,
+                    "craft_research": craft_research,
+                    "research_notes_path": str(notes_path),
+                },
+            )
+
             task_manager.emit(task_id, "architect_start")
-            blueprint = build_blueprint(client, premise, num_chapters, memory)
+            blueprint = build_blueprint(
+                client,
+                premise,
+                num_chapters,
+                memory,
+                story_analysis=memory.story_analysis,
+                craft_research=memory.craft_research,
+            )
             task_manager.save_blueprint(task_id, blueprint)
             task_manager.persist_memory(task_id, memory)
             task_manager.emit(
@@ -84,6 +118,8 @@ def generate_novel(
                     "characters": [item.__dict__ for item in memory.characters],
                     "total_chapters": len(memory.outline),
                     "stats": memory.get_stats(),
+                    "story_analysis": memory.story_analysis,
+                    "craft_research": memory.craft_research,
                 },
             )
         else:
@@ -97,6 +133,8 @@ def generate_novel(
                 foreshadows=[item.__dict__ for item in memory.foreshadows],
                 characters=[item.__dict__ for item in memory.characters],
                 stats=memory.get_stats(),
+                story_analysis=memory.story_analysis,
+                craft_research=memory.craft_research,
             )
 
         snapshot = task_manager.get_snapshot(task_id)
@@ -152,6 +190,8 @@ def generate_novel(
                             "mood": summary.mood,
                             "stats": memory.get_stats(),
                             "character_updates": character_updates,
+                            "story_analysis": memory.story_analysis,
+                            "craft_research": memory.craft_research,
                         },
                     )
                     break
@@ -171,6 +211,8 @@ def generate_novel(
                 "stats": memory.get_stats(),
                 "export_url": f"/api/export/{task_id}",
                 "export_path": str(export_path),
+                "story_analysis": memory.story_analysis,
+                "craft_research": memory.craft_research,
             },
         )
     except Exception as exc:

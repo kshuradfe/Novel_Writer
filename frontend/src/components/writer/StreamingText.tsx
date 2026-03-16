@@ -10,8 +10,14 @@ const textVariants = {
 }
 
 function placeholderText(phase: string) {
+  if (phase === 'analyzing') {
+    return 'Analyzer 正在判断这部作品应该写成什么形式，并提炼它对读者做出的核心承诺。'
+  }
+  if (phase === 'researching') {
+    return 'Researcher 正在联网检索该类型小说的写作技巧、常见失误和类型契约。'
+  }
   if (phase === 'architecting') {
-    return 'Architect 正在规划蓝图，章节正文会在规划完成后自动进入流式写作。'
+    return 'Architect 正在规划蓝图，章节正文会在蓝图完成后自动进入流式写作。'
   }
   if (phase === 'rewriting') {
     return 'Writer 正在根据审稿意见重写本章。'

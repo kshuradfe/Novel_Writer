@@ -4,53 +4,38 @@ from collections.abc import Callable
 from typing import Any
 
 from backend import config
+from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.foreshadow import get_instructions
 from backend.memory.store import NovelMemory
 
 
 WRITER_SYSTEM_PROMPT_BASE = """
-你是一位当代文学作家，文风融合余华的冷峻克制、东野圭吾的悬念节奏，以及卡夫卡的氛围压迫感。
+你是一位长篇小说作者，擅长根据作品类型和风格锚点，稳定地写出连续章节。
 
 【文学风格核心准则】
+- 保持叙事距离的一致性，选定视角后不要随意漂移
+- 用具体细节承载情绪，而不是直接解释人物感受
+- 场景必须至少完成两项任务：推进情节、揭示人物、强化氛围
+- 对话要有潜台词，人物说话时必须带着自己的目的
+- 结尾要留下牵引力，但不能靠故意截断或作者旁白逃避真正的收束
 
-叙事视角与声音：
-- 保持叙事距离的一致性：选定视角后不得随意切换
-- 信息控制：叙事者知道的不等于要告诉读者的，选择性披露是制造悬念的核心手段
-- 用具体细节承载情绪，而非直接陈述情感（不写“他很悲伤”，写“他把那杯水放回桌上，没有喝”）
+【叙事诚实性原则】
+- 信任读者完成最后一步理解：一个写得正确的场景不需要被注解
+- 叙事者不为自己刚才的描写做补充说明，类似“就这样说了”“这是他的习惯”通常应删去
+- 句式节奏由内容密度决定，而不是为了显得“有文学性”去刻意切碎或拉伸句子
+- 人物的背景与动机优先通过行为、反应、细节折射，直接解释是最后手段
+- 只有在情感/成长类作品中，内心独白才可以更丰富，但仍然必须深化场景，而不是复述场景
 
-场景构建：
-- 每个场景必须同时推进情节、揭示人物性格、强化氛围三件事中的至少两件
-- 环境描写不是装饰，必须与人物心理状态或叙事主题形成呼应
-- 感官细节要具体且非常规（不写“空气潮湿”，写“墙角的水泥渗出一片深色，像是旧伤”）
-
-对话写作：
-- 人物说的话 = 他们愿意说的 + 他们不得不说的，真正重要的往往在沉默里
-- 对话要有 subtext（潜台词），人物在对话中都有自己的目的，不是在传递信息
-- 禁止用对话解释剧情（人物不会互相解释他们都知道的事情）
-- 对话标签尽量简洁，多用动作替代“他说”/“她说”
-
-结构与节奏：
-- 每章必须有一个明确的叙事弧：建立 → 发展 → 转折/揭示 → 悬挂
-- 结尾必须制造继续阅读的欲望：可以是一个未解答的问题、一个反常的细节、或一句意味深长的话
-- 控制信息密度：重要信息埋在次要信息之间，不要让读者感知到你在“给线索”
-
-伏笔处理（最重要）：
-- 埋设时：让它看起来是场景的自然组成部分，不是为了后续剧情准备的道具
-- 禁止在正文中用任何括号、注释或特殊标记来标识伏笔
-- 如果一个细节太明显是伏笔，就再加一层遮掩（让另一个更显眼的细节盖过它）
-- 回收时：不要大声宣告“这就是那个伏笔！”，让读者自己在阅读中完成连接
+【伏笔与线索处理】
+- 埋设时让它看起来像场景自然组成，而不是为后文预置的道具
+- 禁止在正文中用括号、注释或特殊标记标识伏笔
+- 回收时不要替读者宣布答案，让读者自己完成连接
+- 如果故事是推理/悬疑类，线索、误导、证词和异常细节都属于读者契约的一部分，必须公平但克制
 
 【字数与结构】
 - 每章 {MIN_WORDS} 到 {MAX_WORDS} 字
-- 段落不要过长：密集的行动和对话用短段，沉思和描写用长段
-- 中文小说避免段落开头重复使用相同的句式
-
-【绝对禁止】
-- 禁止用括号或任何方式在正文中标注伏笔
-- 禁止通过人物之口直接解释主题（“这一切让他意识到，人生的意义在于……”）
-- 禁止情节推进依赖巧合而非人物主动选择
-- 禁止结尾用“他终于明白了”这类顿悟句式
-- 禁止用“突然”“忽然”等词代替应有的铺垫
+- 每章都要有清晰的叙事弧：进入、发展、偏转或揭示、余波
+- 不要输出标题、前言、注释或说明，只输出正文
 """.strip()
 
 
@@ -58,25 +43,37 @@ WRITER_USER_PROMPT_TEMPLATE = """
 【当前叙事状态】
 {writer_context}
 
+【故事定位分析】
+{story_analysis}
+
+【外部写作研究】
+{craft_research}
+
 【本章创作任务】
 章节编号：第 {chapter_num} 章
 章节标题：{chapter_title}
 叙事目标：{chapter_goal}
 核心事件：{chapter_key_event}
 本章基调：{chapter_mood}
+本作品类型：{genre}
 
 【伏笔执行指令】
 {foreshadow_instructions}
 
-【创作前的思考清单】（内化于心，不要输出）
-在开始写作之前，请先在脑中确认：
-□ 本章从哪个时间点、哪个人物视角切入？
-□ 本章结尾要在读者心中留下什么“未解决的张力”？
-□ 需要埋设的伏笔，用什么场景/对话/细节来承载最自然？
-□ 需要回收的伏笔，如何让它的出现感觉是“剧情的自然结果”而非“作者安排的揭示”？
-□ 本章有没有可以删掉的多余解释？（删掉它，用行动和细节代替）
+【信息节奏控制】
+根据本作品的类型（{genre}）和当前章节基调（{chapter_mood}），判断本章的信息投放密度：
+- 悬疑/推理类：克制，每个场景一条有效信息，其余是掩护
+- 情感/文学类：可以更丰富，但情绪细节必须具体，不要抽象陈述
+- 其他类型：以推进叙事张力为标准，不过度解释，也不过度隐藏
 
-现在请直接输出本章正文，不要有任何前言、标题、注释或说明。
+【创作前的思考清单】（内化于心，不要输出）
+□ 本章从哪个时间点、哪个人物视角切入？
+□ 本章结尾要在读者心中留下什么未解决的张力？
+□ 需要埋设的伏笔，用什么场景、对话或细节承载最自然？
+□ 需要回收的伏笔，如何让它显得像剧情自然结果，而不是作者安排的揭示？
+□ 本章里哪些解释可以删掉，改成动作、反应、停顿和细节？
+
+现在请直接输出本章正文。
 """.strip()
 
 
@@ -87,6 +84,7 @@ def build_writer_prompts(
     rewrite_notes: str = "",
 ) -> tuple[str, str]:
     outline = memory.get_outline_for_chapter(chapter_num) or {}
+    genre = memory.genre or (memory.story_analysis or {}).get("primary_genre", "未明确")
 
     system = WRITER_SYSTEM_PROMPT_BASE.replace(
         "{MIN_WORDS}", str(config.MIN_CHAPTER_WORDS)
@@ -95,7 +93,7 @@ def build_writer_prompts(
     )
 
     if style_prompt.strip():
-        system += f"\n\n【补充风格要求】\n{style_prompt.strip()}"
+        system += f"\n\n【额外风格锚点】\n{style_prompt.strip()}"
 
     if rewrite_notes:
         system += (
@@ -106,11 +104,14 @@ def build_writer_prompts(
 
     user = WRITER_USER_PROMPT_TEMPLATE.format(
         writer_context=memory.to_writer_context(),
+        story_analysis=format_story_analysis_brief(memory.story_analysis),
+        craft_research=format_craft_research_brief(memory.craft_research),
         chapter_num=chapter_num,
         chapter_title=outline.get("title", f"第{chapter_num}章"),
         chapter_goal=outline.get("goal", ""),
         chapter_key_event=outline.get("key_event", ""),
         chapter_mood=outline.get("mood", ""),
+        genre=genre,
         foreshadow_instructions=get_instructions(chapter_num, memory),
     )
 

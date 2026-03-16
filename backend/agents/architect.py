@@ -4,47 +4,62 @@ from typing import Any
 
 from backend import config
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
+from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.memory.store import Character, ForeshadowItem, NovelMemory
 
 
 ARCHITECT_SYSTEM_PROMPT = """
 你是一位拥有二十年从业经验的资深文学策划编辑，专精于长篇悬疑、文学小说的结构设计。
-你深谙叙事学理论（Genette、Freytag、三幕式结构），同时具备阿加莎·克里斯蒂式的伏笔布局直觉。
+你深谙叙事学理论、类型小说的读者契约，以及长篇连载中“前期承诺必须后期兑现”的结构纪律。
 
 【你的核心职责】
-为一部长篇小说构建完整的叙事蓝图，使其满足以下专业标准：
-1. 伏笔系统：每条伏笔必须在逻辑上自洽，读者第一遍看到时感觉“自然”，回头看才恍然大悟
-2. 人物弧线：每个主要人物必须经历内在转变，不能只有外部事件驱动
-3. 节奏控制：张弛有度，高潮前必须有压力积累，不能突然爆发
-4. 主题贯穿：每章的核心事件都应与全书主题形成呼应
+为一部长篇小说构建完整的叙事蓝图，使其满足以下标准：
+1. 伏笔系统：读者第一次看到时自然，回头看时恍然大悟
+2. 人物弧线：主要人物必须发生内在变化，而不只是被情节推动
+3. 节奏控制：压力累积、揭示节奏、高潮兑现都要和类型期待匹配
+4. 主题贯穿：每章核心事件都要和整部作品的主题或读者契约形成呼应
 
-【伏笔设计黄金原则】
-优秀的伏笔满足“冰山原则”：
-- 表层：一个看似无关紧要的细节（一件物品、一句话、一个动作）
-- 深层：与核心谜题或人物秘密直接相关
-- 回收时机：必须在读者快要忘记它的时候出现，制造“原来如此”的惊喜
-- 埋设手法：通过叙事者的漫不经心、对话中的一笔带过、或场景描写中的一个细节完成
-- 禁止：不能让读者第一次看到时就觉得“这是个伏笔”
-
-【人物设计原则】
-每个人物必须有：
-- 核心创伤（core wound）：塑造其行为模式的根本原因
-- 表层欲望 vs 深层需求的张力（什么是他想要的 vs 什么是他真正需要的）
-- 独特的说话习惯和行为模式（不能和其他人物混淆）
-- 明确的人物弧线终点（这个人在故事结束时内心发生了什么变化）
+【补充原则】
+- 每个出场人物在每个场景至少有一个“只属于他的细节”，让读者记住他是谁，而不只是他的功能
+- 功能性角色也需要一处反常或特异之处，哪怕最终与主线无关，这种细节会构成叙事空气感
+- 如果故事向读者承诺了谜题、情感兑现、世界观奇观或道德审判，后文必须真正兑现
+- 不要把情感主题建立在牺牲逻辑之上，也不要把逻辑谜题建立在无关人物的空壳功能之上
 
 【输出要求】
-只输出一个合法 JSON 对象，不含任何 Markdown、注释或额外文字。
-字段含义：
-- outline：每章必须有清晰的叙事功能（建立悬念/推进调查/揭示信息/制造转折/情感高潮）
-- foreshadows：至少 4 条，涵盖不同类型（物品类、对话类、行为类、环境类）
-- characters：至少包含主角、对立面、信息持有者三类功能性角色
-
-【禁止行为】
-- 禁止生成平庸、可预测的伏笔（如“门被锁着”暗示后来要用到钥匙）
-- 禁止人物弧线只描述外部事件而无内心变化
-- 禁止章节目标过于模糊（“主角探索世界”这类描述无效）
-- 禁止 outline 章节数与要求不一致
+只输出一个合法 JSON 对象，不含 Markdown、注释或额外文字。
+{
+  "title": "",
+  "theme": "",
+  "genre": "",
+  "outline": [
+    {
+      "chapter": 1,
+      "title": "",
+      "goal": "",
+      "key_event": "",
+      "mood": ""
+    }
+  ],
+  "foreshadows": [
+    {
+      "id": "F001",
+      "content": "",
+      "planted_chapter": 1,
+      "resolve_chapter": 2,
+      "how_to_plant": "",
+      "how_to_resolve": ""
+    }
+  ],
+  "characters": [
+    {
+      "name": "",
+      "traits": ["", ""],
+      "background": "",
+      "arc": "",
+      "current_state": ""
+    }
+  ]
+}
 """.strip()
 
 
@@ -55,7 +70,13 @@ BLUEPRINT_SCHEMA_HINT = (
 )
 
 
-def _request_blueprint_text(client: Any, premise: str, num_chapters: int) -> str:
+def _request_blueprint_text(
+    client: Any,
+    premise: str,
+    num_chapters: int,
+    story_analysis: dict[str, Any] | None,
+    craft_research: dict[str, Any] | None,
+) -> str:
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_ARCHITECT,
@@ -63,10 +84,14 @@ def _request_blueprint_text(client: Any, premise: str, num_chapters: int) -> str
         messages=[
             {
                 "role": "user",
-                "content": (
-                    f"故事设定：{premise}\n"
-                    f"章节数：{num_chapters}\n"
-                    f"请输出严格符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}"
+                "content": "\n\n".join(
+                    [
+                        f"故事设定：{premise}",
+                        f"章节数：{num_chapters}",
+                        "故事定位分析：\n" + format_story_analysis_brief(story_analysis),
+                        "外部写作研究：\n" + format_craft_research_brief(craft_research),
+                        f"请输出严格符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}",
+                    ]
                 ),
             }
         ],
@@ -80,14 +105,14 @@ def _repair_blueprint_text(client: Any, invalid_text: str) -> str:
         max_tokens=config.TOKEN_ARCHITECT,
         system=(
             "你是 JSON 修复器。"
-            "请将用户提供的内容修复为一个合法 JSON 对象。"
+            "请将用户提供的蓝图内容修复为一个合法 JSON 对象。"
             "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
         ),
         messages=[
             {
                 "role": "user",
                 "content": (
-                    "请将下面这段蓝图输出修复成合法 JSON。\n"
+                    "请把下面这段蓝图输出修复成合法 JSON。\n"
                     f"目标结构：{BLUEPRINT_SCHEMA_HINT}\n\n"
                     f"原始内容：\n{strip_code_fences(invalid_text)}"
                 ),
@@ -97,7 +122,11 @@ def _repair_blueprint_text(client: Any, invalid_text: str) -> str:
     return response_text(response)
 
 
-def _normalize_blueprint(blueprint: dict[str, Any], num_chapters: int) -> dict[str, Any]:
+def _normalize_blueprint(
+    blueprint: dict[str, Any],
+    num_chapters: int,
+    story_analysis: dict[str, Any] | None = None,
+) -> dict[str, Any]:
     outline = list(blueprint.get("outline", []))[:num_chapters]
     while len(outline) < num_chapters:
         outline.append(
@@ -117,21 +146,27 @@ def _normalize_blueprint(blueprint: dict[str, Any], num_chapters: int) -> dict[s
         item.setdefault("key_event", "")
         item.setdefault("mood", "")
 
-    foreshadows = list(blueprint.get("foreshadows", []))
-    characters = list(blueprint.get("characters", []))
-
     return {
         "title": blueprint.get("title", "未命名小说"),
         "theme": blueprint.get("theme", ""),
-        "genre": blueprint.get("genre", ""),
+        "genre": blueprint.get("genre")
+        or (story_analysis or {}).get("primary_genre", "")
+        or "未分类",
         "outline": outline,
-        "foreshadows": foreshadows,
-        "characters": characters,
+        "foreshadows": list(blueprint.get("foreshadows", [])),
+        "characters": list(blueprint.get("characters", [])),
     }
 
 
-def build_blueprint(client: Any, premise: str, num_chapters: int, memory: NovelMemory) -> dict[str, Any]:
-    raw_output = _request_blueprint_text(client, premise, num_chapters)
+def build_blueprint(
+    client: Any,
+    premise: str,
+    num_chapters: int,
+    memory: NovelMemory,
+    story_analysis: dict[str, Any] | None = None,
+    craft_research: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    raw_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
 
     try:
         blueprint = parse_json_block(raw_output)
@@ -140,10 +175,10 @@ def build_blueprint(client: Any, premise: str, num_chapters: int, memory: NovelM
         try:
             blueprint = parse_json_block(repaired_output)
         except Exception:
-            retry_output = _request_blueprint_text(client, premise, num_chapters)
+            retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
             blueprint = parse_json_block(retry_output)
 
-    blueprint = _normalize_blueprint(blueprint, num_chapters)
+    blueprint = _normalize_blueprint(blueprint, num_chapters, story_analysis)
 
     memory.title = blueprint.get("title", "")
     memory.theme = blueprint.get("theme", "")

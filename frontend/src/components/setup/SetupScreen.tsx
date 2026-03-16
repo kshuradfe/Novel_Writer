@@ -54,7 +54,7 @@ export function SetupScreen({ onStart }: SetupScreenProps) {
       <div className="setup-card">
         <h1 className="setup-title">开始一个新的长篇故事</h1>
         <p className="setup-subtitle">
-          输入故事设定、章节长度和风格锚点。系统会自动规划蓝图、写作、审稿并持续追踪伏笔与人物状态。
+          输入故事设定、章节数和风格锚点。系统会先分析小说形式与类型契约，再联网检索相关写作技巧，之后才进入蓝图规划与章节创作。
         </p>
 
         <label className="setup-field">
@@ -88,7 +88,7 @@ export function SetupScreen({ onStart }: SetupScreenProps) {
             className="field-input"
             value={styleHint}
             onChange={(event) => setStyleHint(event.target.value)}
-            placeholder="例如：模仿阿加莎·克里斯蒂的叙事节奏，章节末尾留下一个小反转。"
+            placeholder="例如：模仿阿加莎·克里斯蒂的叙事节奏，每章末尾留下一个小反转。"
           />
         </label>
 

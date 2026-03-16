@@ -1,7 +1,7 @@
 import { motion } from 'framer-motion'
 
-import { AgentStatusDot } from '../common/AgentStatusDot'
 import { useNovelStore } from '../../hooks/useNovelStore'
+import { AgentStatusDot } from '../common/AgentStatusDot'
 
 type TopBarProps = {
   onNewStory: () => void

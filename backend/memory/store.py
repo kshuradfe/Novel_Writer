@@ -52,6 +52,8 @@ class NovelMemory:
     foreshadows: list[ForeshadowItem] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     chapters: list[ChapterSummary] = field(default_factory=list)
+    story_analysis: dict[str, Any] | None = None
+    craft_research: dict[str, Any] | None = None
 
     def add_chapter(self, chapter_summary: ChapterSummary) -> None:
         existing = {chapter.chapter_num: chapter for chapter in self.chapters}
@@ -79,13 +81,14 @@ class NovelMemory:
         recent = self.chapters[-n:]
         if not recent:
             return "暂无已完成章节。"
+
         lines: list[str] = []
         for chapter in recent:
             events = "；".join(chapter.key_events)
-            lines.append(
-                f"第{chapter.chapter_num}章《{chapter.title}》[{chapter.mood}]：{chapter.summary}"
-                + (f" 关键事件：{events}" if events else "")
-            )
+            line = f"第{chapter.chapter_num}章《{chapter.title}》[{chapter.mood}]：{chapter.summary}"
+            if events:
+                line += f" 关键事件：{events}"
+            lines.append(line)
         return "\n".join(lines)
 
     def to_writer_context(self) -> str:
@@ -109,8 +112,27 @@ class NovelMemory:
             f"类型：{self.genre or '未设定'}",
             "人物状态：\n" + ("\n".join(character_lines) if character_lines else "暂无人物信息。"),
             "近期剧情：\n" + self.get_recent_context(),
-            "未回收伏笔：\n" + ("\n".join(foreshadow_lines) if foreshadow_lines else "暂无待回收伏笔。"),
+            "待处理伏笔：\n" + ("\n".join(foreshadow_lines) if foreshadow_lines else "暂无待回收伏笔。"),
         ]
+
+        if self.story_analysis:
+            sections.append(
+                "创作定位：\n"
+                + f"- 主类型：{self.story_analysis.get('primary_genre', '')}\n"
+                + f"- 形式：{self.story_analysis.get('novel_form', '')}\n"
+                + f"- 读者契约：{self.story_analysis.get('reader_contract', '')}"
+            )
+
+        if self.craft_research:
+            must_haves = self.craft_research.get("must_haves", [])
+            pitfalls = self.craft_research.get("pitfalls", [])
+            sections.append(
+                "写作提醒：\n"
+                + ("- 必须做到：\n" + "\n".join(f"  * {item}" for item in must_haves) if must_haves else "- 必须做到：暂无")
+                + "\n"
+                + ("- 重点避坑：\n" + "\n".join(f"  * {item}" for item in pitfalls) if pitfalls else "- 重点避坑：暂无")
+            )
+
         return "\n\n".join(sections)
 
     def get_stats(self) -> dict[str, int]:
@@ -142,6 +164,8 @@ class NovelMemory:
             "foreshadows": [asdict(item) for item in self.foreshadows],
             "characters": [asdict(item) for item in self.characters],
             "chapters": [asdict(item) for item in self.chapters],
+            "story_analysis": self.story_analysis,
+            "craft_research": self.craft_research,
         }
 
     @classmethod
@@ -154,6 +178,8 @@ class NovelMemory:
             foreshadows=[ForeshadowItem(**item) for item in payload.get("foreshadows", [])],
             characters=[Character(**item) for item in payload.get("characters", [])],
             chapters=[ChapterSummary(**item) for item in payload.get("chapters", [])],
+            story_analysis=payload.get("story_analysis"),
+            craft_research=payload.get("craft_research"),
         )
 
     def save(self, path: str) -> None:

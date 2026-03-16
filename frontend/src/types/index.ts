@@ -59,6 +59,35 @@ export interface ActivityLogEntry {
   type: string
 }
 
+export interface StoryAnalysis {
+  primary_genre: string
+  subgenres: string[]
+  novel_form: string
+  narrative_mode: string
+  reader_contract: string
+  information_rhythm: string
+  structural_promises: string[]
+  craft_focus: string[]
+  risks: string[]
+  search_queries: string[]
+}
+
+export interface ResearchSource {
+  title: string
+  url: string
+  insight: string
+}
+
+export interface CraftResearch {
+  summary: string
+  must_haves: string[]
+  pitfalls: string[]
+  architect_focus: string[]
+  writer_focus: string[]
+  critic_focus: string[]
+  sources: ResearchSource[]
+}
+
 export interface TaskSummary {
   task_id: string
   title: string
@@ -75,6 +104,8 @@ export interface TaskSummary {
 
 export type AgentPhase =
   | 'idle'
+  | 'analyzing'
+  | 'researching'
   | 'architecting'
   | 'writing'
   | 'critiquing'
@@ -86,6 +117,17 @@ export type TaskStatus = 'pending' | 'running' | 'done' | 'error' | 'interrupted
 export type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
 export type SSEEvent =
+  | { type: 'analysis_start' }
+  | { type: 'analysis_done'; data: { story_analysis: StoryAnalysis } }
+  | { type: 'research_start' }
+  | {
+      type: 'research_done'
+      data: {
+        story_analysis: StoryAnalysis
+        craft_research: CraftResearch
+        research_notes_path: string
+      }
+    }
   | { type: 'architect_start' }
   | {
       type: 'architect_done'
@@ -96,6 +138,8 @@ export type SSEEvent =
         characters: Character[]
         total_chapters: number
         stats: NovelStats
+        story_analysis?: StoryAnalysis
+        craft_research?: CraftResearch
       }
     }
   | { type: 'writing_start'; data: { chapter: number; total: number; attempt?: number } }
@@ -114,9 +158,19 @@ export type SSEEvent =
         foreshadows: ForeshadowItem[]
         mood: string
         stats: NovelStats
+        story_analysis?: StoryAnalysis
+        craft_research?: CraftResearch
       }
     }
-  | { type: 'novel_complete'; data: { stats: NovelStats; export_url: string } }
+  | {
+      type: 'novel_complete'
+      data: {
+        stats: NovelStats
+        export_url: string
+        story_analysis?: StoryAnalysis
+        craft_research?: CraftResearch
+      }
+    }
   | { type: 'error'; data: { message: string } }
 
 export interface TaskStatusSnapshot {
@@ -135,6 +189,9 @@ export interface TaskStatusSnapshot {
   foreshadows: ForeshadowItem[]
   characters: Character[]
   completed_chapters: CompletedChapter[]
+  story_analysis?: StoryAnalysis | null
+  craft_research?: CraftResearch | null
+  research_notes_path?: string | null
   stats: NovelStats
   latest_review: CriticReview | null
   status_message?: string

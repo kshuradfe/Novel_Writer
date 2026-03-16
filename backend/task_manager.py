@@ -21,8 +21,16 @@ def utc_now() -> str:
 
 
 def _activity_message(event_type: str, data: dict[str, Any]) -> str | None:
+    if event_type == "analysis_start":
+        return "Analyzer 正在判断这部作品的类型、形式与读者契约。"
+    if event_type == "analysis_done":
+        return "故事定位分析完成，接下来开始查找该类型的写作技巧。"
+    if event_type == "research_start":
+        return "Researcher 正在联网检索相关类型小说的写作技巧与常见失误。"
+    if event_type == "research_done":
+        return "外部写作研究完成，相关技巧已经写入任务目录。"
     if event_type == "architect_start":
-        return "Architect 正在根据设定规划全书蓝图。"
+        return "Architect 正在根据设定、定位与研究结果规划全书蓝图。"
     if event_type == "architect_done":
         return "蓝图生成完成，Writer 即将开始正文创作。"
     if event_type == "writing_start":
@@ -65,6 +73,9 @@ def _default_snapshot(task_id: str, premise: str, num_chapters: int, style_hint:
         "foreshadows": [],
         "characters": [],
         "completed_chapters": [],
+        "story_analysis": None,
+        "craft_research": None,
+        "research_notes_path": None,
         "stats": {
             "total_chapters": num_chapters,
             "completed_chapters": 0,
@@ -259,6 +270,18 @@ class TaskManager:
         target = record.task_dir / "blueprint.json"
         target.write_text(json.dumps(blueprint, ensure_ascii=False, indent=2), encoding="utf-8")
 
+    def save_story_analysis(self, task_id: str, analysis: dict[str, Any]) -> Path:
+        record = self.get_record(task_id)
+        target = record.task_dir / "story_analysis.json"
+        target.write_text(json.dumps(analysis, ensure_ascii=False, indent=2), encoding="utf-8")
+        return target
+
+    def save_research_notes(self, task_id: str, content: str) -> Path:
+        record = self.get_record(task_id)
+        target = record.task_dir / "craft_research.txt"
+        target.write_text(content, encoding="utf-8")
+        return target
+
     def save_chapter_text(self, task_id: str, chapter_num: int, text: str) -> Path:
         record = self.get_record(task_id)
         target = record.task_dir / "chapters" / f"chapter_{chapter_num:02d}.md"
@@ -314,7 +337,28 @@ class TaskManager:
     def _apply_event(self, snapshot: dict[str, Any], event_type: str, data: dict[str, Any]) -> None:
         snapshot["updated_at"] = utc_now()
 
-        if event_type == "architect_start":
+        if event_type == "analysis_start":
+            snapshot["status"] = "running"
+            snapshot["phase"] = "analyzing"
+            snapshot["current_agent"] = "Analyzer"
+            snapshot["error"] = None
+        elif event_type == "analysis_done":
+            snapshot["status"] = "running"
+            snapshot["phase"] = "analyzing"
+            snapshot["current_agent"] = "Analyzer"
+            snapshot["story_analysis"] = data.get("story_analysis", snapshot.get("story_analysis"))
+        elif event_type == "research_start":
+            snapshot["status"] = "running"
+            snapshot["phase"] = "researching"
+            snapshot["current_agent"] = "Researcher"
+        elif event_type == "research_done":
+            snapshot["status"] = "running"
+            snapshot["phase"] = "researching"
+            snapshot["current_agent"] = "Researcher"
+            snapshot["story_analysis"] = data.get("story_analysis", snapshot.get("story_analysis"))
+            snapshot["craft_research"] = data.get("craft_research", snapshot.get("craft_research"))
+            snapshot["research_notes_path"] = data.get("research_notes_path", snapshot.get("research_notes_path"))
+        elif event_type == "architect_start":
             snapshot["status"] = "running"
             snapshot["phase"] = "architecting"
             snapshot["current_agent"] = "Architect"
@@ -329,6 +373,8 @@ class TaskManager:
             snapshot["characters"] = data.get("characters", snapshot.get("characters", []))
             snapshot["total_chapters"] = data.get("total_chapters", snapshot.get("total_chapters"))
             snapshot["stats"] = data.get("stats", snapshot.get("stats"))
+            snapshot["story_analysis"] = data.get("story_analysis", snapshot.get("story_analysis"))
+            snapshot["craft_research"] = data.get("craft_research", snapshot.get("craft_research"))
         elif event_type == "writing_start":
             snapshot["status"] = "running"
             snapshot["phase"] = "writing"
@@ -357,6 +403,8 @@ class TaskManager:
             snapshot["characters"] = data.get("characters", snapshot.get("characters", []))
             snapshot["foreshadows"] = data.get("foreshadows", snapshot.get("foreshadows", []))
             snapshot["stats"] = data.get("stats", snapshot.get("stats"))
+            snapshot["story_analysis"] = data.get("story_analysis", snapshot.get("story_analysis"))
+            snapshot["craft_research"] = data.get("craft_research", snapshot.get("craft_research"))
             completed = [
                 item
                 for item in snapshot.get("completed_chapters", [])
@@ -379,6 +427,8 @@ class TaskManager:
             snapshot["stats"] = data.get("stats", snapshot.get("stats"))
             snapshot["export_url"] = data.get("export_url")
             snapshot["streaming_text"] = ""
+            snapshot["story_analysis"] = data.get("story_analysis", snapshot.get("story_analysis"))
+            snapshot["craft_research"] = data.get("craft_research", snapshot.get("craft_research"))
         elif event_type == "error":
             snapshot["status"] = "error"
             snapshot["phase"] = "idle"

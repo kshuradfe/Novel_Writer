@@ -6,10 +6,12 @@ import type {
   Character,
   CompletedChapter,
   ConnectionState,
+  CraftResearch,
   CriticReview,
   ForeshadowItem,
   NovelStats,
   SSEEvent,
+  StoryAnalysis,
   TaskStatus,
   TaskStatusSnapshot,
 } from '../types'
@@ -32,6 +34,9 @@ interface NovelStore {
   foreshadows: ForeshadowItem[]
   characters: Character[]
   completedChapters: CompletedChapter[]
+  storyAnalysis: StoryAnalysis | null
+  craftResearch: CraftResearch | null
+  researchNotesPath: string | null
   stats: NovelStats
   latestReview: CriticReview | null
   errorMessage: string | null
@@ -75,6 +80,9 @@ const initialState = {
   foreshadows: [] as ForeshadowItem[],
   characters: [] as Character[],
   completedChapters: [] as CompletedChapter[],
+  storyAnalysis: null as StoryAnalysis | null,
+  craftResearch: null as CraftResearch | null,
+  researchNotesPath: null as string | null,
   stats: emptyStats,
   latestReview: null as CriticReview | null,
   errorMessage: null as string | null,
@@ -95,6 +103,14 @@ function appendActivity(
 
 function eventMessage(event: SSEEvent): string | null {
   switch (event.type) {
+    case 'analysis_start':
+      return 'Analyzer 正在判断故事形式与读者契约。'
+    case 'analysis_done':
+      return '故事定位分析完成，开始研究该类型的写作技巧。'
+    case 'research_start':
+      return 'Researcher 正在联网检索相关写作技巧与常见失误。'
+    case 'research_done':
+      return '外部写作研究完成，接下来进入蓝图规划。'
     case 'architect_start':
       return 'Architect 正在规划全书蓝图。'
     case 'architect_done':
@@ -153,6 +169,9 @@ export const useNovelStore = create<NovelStore>((set) => ({
       foreshadows: snapshot.foreshadows,
       characters: snapshot.characters,
       completedChapters: snapshot.completed_chapters,
+      storyAnalysis: snapshot.story_analysis || null,
+      craftResearch: snapshot.craft_research || null,
+      researchNotesPath: snapshot.research_notes_path || null,
       stats: snapshot.stats || emptyStats,
       latestReview: snapshot.latest_review,
       errorMessage: snapshot.error,
@@ -170,6 +189,47 @@ export const useNovelStore = create<NovelStore>((set) => ({
       const updatedAt = new Date().toISOString()
 
       switch (event.type) {
+        case 'analysis_start':
+          return {
+            taskStatus: 'running',
+            phase: 'analyzing',
+            currentAgent: 'Analyzer',
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
+            errorMessage: null,
+            updatedAt,
+          }
+        case 'analysis_done':
+          return {
+            taskStatus: 'running',
+            phase: 'analyzing',
+            currentAgent: 'Analyzer',
+            storyAnalysis: event.data.story_analysis,
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
+            updatedAt,
+          }
+        case 'research_start':
+          return {
+            taskStatus: 'running',
+            phase: 'researching',
+            currentAgent: 'Researcher',
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
+            updatedAt,
+          }
+        case 'research_done':
+          return {
+            taskStatus: 'running',
+            phase: 'researching',
+            currentAgent: 'Researcher',
+            storyAnalysis: event.data.story_analysis,
+            craftResearch: event.data.craft_research,
+            researchNotesPath: event.data.research_notes_path,
+            statusMessage: message ?? state.statusMessage,
+            activityLog,
+            updatedAt,
+          }
         case 'architect_start':
           return {
             taskStatus: 'running',
@@ -192,6 +252,8 @@ export const useNovelStore = create<NovelStore>((set) => ({
             characters: event.data.characters,
             totalChapters: event.data.total_chapters,
             stats: event.data.stats,
+            storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
+            craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
             updatedAt,
           }
@@ -270,6 +332,8 @@ export const useNovelStore = create<NovelStore>((set) => ({
             foreshadows: event.data.foreshadows,
             characters: event.data.characters,
             stats: event.data.stats,
+            storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
+            craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
             updatedAt,
           }
@@ -283,6 +347,8 @@ export const useNovelStore = create<NovelStore>((set) => ({
             isStreaming: false,
             stats: event.data.stats,
             streamingText: '',
+            storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
+            craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
             updatedAt,
           }

@@ -81,6 +81,7 @@ export function Sidebar({ open, onClose, onNewStory, onTaskOpened }: SidebarProp
     reset()
     setTaskId(taskId)
     onTaskOpened()
+    onClose()
   }
 
   const retryTask = async (taskId: string) => {

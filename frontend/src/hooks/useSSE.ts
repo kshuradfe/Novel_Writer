@@ -83,6 +83,8 @@ export function useSSE(taskId: string | null) {
           })
         }
 
+        bind('analysis_done')
+        bind('research_done')
         bind('architect_done')
         bind('writing_start')
         bind('writing_token')
@@ -92,6 +94,20 @@ export function useSSE(taskId: string | null) {
         bind('chapter_done')
         bind('novel_complete')
         bind('error')
+
+        source.addEventListener('analysis_start', () => {
+          if (useNovelStore.getState().taskId !== taskId) {
+            return
+          }
+          handleSSEEvent({ type: 'analysis_start' })
+        })
+
+        source.addEventListener('research_start', () => {
+          if (useNovelStore.getState().taskId !== taskId) {
+            return
+          }
+          handleSSEEvent({ type: 'research_start' })
+        })
 
         source.addEventListener('architect_start', () => {
           if (useNovelStore.getState().taskId !== taskId) {

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+from typing import Any
+
+from backend import config
+from backend.agents.common import parse_json_block, response_text, strip_code_fences
+
+
+STORY_ANALYZER_SYSTEM_PROMPT = """
+你是一位小说项目分析师，负责在正式规划蓝图前识别这部作品真正要写成什么形式。
+
+【你的任务】
+根据用户提供的故事设定、章节数和风格锚点，判断：
+1. 这部小说的主类型、次类型与更准确的“形式”
+2. 它向读者承诺了什么阅读体验与叙事契约
+3. 它最容易出现的结构风险与风格风险
+4. 应该重点研究哪些写作技巧与常见失误
+
+【分析原则】
+- 原则层面保持普适：不要替读者完成最后一步理解、不要用解释取代场景、不要只靠句式制造“文学感”
+- 执行层面必须类型化：推理、情感、成长、奇幻、惊悚、文学小说的重点完全不同
+- 如果故事向读者承诺了某种谜题、情感兑现或世界观奇观，后文就必须兑现，而不是中途转移重点
+
+【输出要求】
+只输出合法 JSON，不含任何额外说明：
+{
+  "primary_genre": "",
+  "subgenres": ["", ""],
+  "novel_form": "",
+  "narrative_mode": "",
+  "reader_contract": "",
+  "information_rhythm": "",
+  "structural_promises": ["", "", ""],
+  "craft_focus": ["", "", ""],
+  "risks": ["", "", ""],
+  "search_queries": ["", "", ""]
+}
+""".strip()
+
+
+STORY_ANALYSIS_SCHEMA_HINT = """
+{
+  "primary_genre": "",
+  "subgenres": ["", ""],
+  "novel_form": "",
+  "narrative_mode": "",
+  "reader_contract": "",
+  "information_rhythm": "",
+  "structural_promises": ["", "", ""],
+  "craft_focus": ["", "", ""],
+  "risks": ["", "", ""],
+  "search_queries": ["", "", ""]
+}
+""".strip()
+
+
+def _repair_story_analysis(client: Any, invalid_text: str) -> str:
+    response = client.messages.create(
+        model=config.MODEL_FAST,
+        max_tokens=config.TOKEN_ANALYZER,
+        system=(
+            "你是 JSON 修复器。"
+            "请把用户提供的故事分析结果修复为一个合法 JSON 对象。"
+            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+        ),
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    "请把下面这段故事分析输出修复成合法 JSON。\n"
+                    f"目标结构：{STORY_ANALYSIS_SCHEMA_HINT}\n\n"
+                    f"原始内容：\n{strip_code_fences(invalid_text)}"
+                ),
+            }
+        ],
+    )
+    return response_text(response)
+
+
+def analyze_story(client: Any, premise: str, num_chapters: int, style_hint: str) -> dict[str, Any]:
+    response = client.messages.create(
+        model=config.MODEL_FAST,
+        max_tokens=config.TOKEN_ANALYZER,
+        system=STORY_ANALYZER_SYSTEM_PROMPT,
+        messages=[
+            {
+                "role": "user",
+                "content": (
+                    f"故事设定：{premise}\n"
+                    f"章节数：{num_chapters}\n"
+                    f"风格锚点：{style_hint or '未提供'}\n"
+                    "请先判断它真正属于什么形式的小说，再给出后续写作需要研究的技巧方向。"
+                ),
+            }
+        ],
+    )
+
+    raw_text = response_text(response)
+    try:
+        payload = parse_json_block(raw_text)
+    except Exception:
+        repaired = _repair_story_analysis(client, raw_text)
+        payload = parse_json_block(repaired)
+
+    payload["subgenres"] = [str(item).strip() for item in payload.get("subgenres", []) if str(item).strip()][:3]
+    payload["structural_promises"] = [
+        str(item).strip() for item in payload.get("structural_promises", []) if str(item).strip()
+    ][:4]
+    payload["craft_focus"] = [str(item).strip() for item in payload.get("craft_focus", []) if str(item).strip()][:5]
+    payload["risks"] = [str(item).strip() for item in payload.get("risks", []) if str(item).strip()][:5]
+    payload["search_queries"] = [
+        str(item).strip() for item in payload.get("search_queries", []) if str(item).strip()
+    ][: config.RESEARCH_MAX_QUERIES]
+    return payload

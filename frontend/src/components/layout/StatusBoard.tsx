@@ -1,5 +1,5 @@
-import { AgentStatusDot } from '../common/AgentStatusDot'
 import { useNovelStore } from '../../hooks/useNovelStore'
+import { AgentStatusDot } from '../common/AgentStatusDot'
 
 function formatTimestamp(value: string | null) {
   if (!value) {
