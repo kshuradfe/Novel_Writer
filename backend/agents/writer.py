@@ -39,6 +39,8 @@ WRITER_SYSTEM_PROMPT_BASE = """
 - 视角要隐匿：拒绝上帝观察者口吻。不要写“空气中弥漫着紧张”，改写成汗、停顿、视线、物件、声音等可感知反应。
 - 多使用自由间接引语：尽量不要写“他心想”“她意识到”，而是直接贴近角色语感，让念头自然浮出。
 - 细节保持非对称：除了服务剧情的细节，也允许少量看似无用、却能增加生活感的细节，例如桌角磨损、灯罩积灰、路边瘸腿狗。这种不完全功利的细节能削弱 AI 味。
+- 对话先问“这个人物在现实里会不会这样说”：优先使用口语里真的会出现的问法，不要把作者解释压缩成台词。像“爵士用哪只手”这种生硬问法，通常应改成“他惯用哪只手”“他平时是左撇子还是右手”。
+- 问句要符合中文口语习惯：人物提问时优先围绕“平时怎么说”来写，而不是围绕“信息字段名”来写。不要让对白像表格取值或审讯提纲。
 
 【字数与结构】
 - 每章 {MIN_WORDS} 到 {MAX_WORDS} 字
@@ -49,12 +51,22 @@ WRITER_SYSTEM_PROMPT_BASE = """
 - 严禁在段落开头使用“而”“接着”“然而”等词作为万能衔接
 - 严禁使用“仿佛”“似乎”等模糊词来逃避具体的感官描写
 - 严禁通过叙事者直接概括情节意义
+- 严禁把作者想问的信息直接压成不自然对白，例如“X用哪只手”“你对这件事持什么态度”这种字段式提问
 """.strip()
 
 
 WRITER_USER_PROMPT_TEMPLATE = """
 【当前叙事状态】
 {writer_context}
+
+【章节连续性约束】
+{continuity_brief}
+
+【上一章原文收束片段】
+{previous_chapter_tail}
+
+【长程历史回调】
+{relevant_context}
 
 【故事定位分析】
 {story_analysis}
@@ -95,6 +107,10 @@ def build_writer_prompts(
     memory: NovelMemory,
     style_prompt: str,
     rewrite_notes: str = "",
+    anti_ai_section: str = "",
+    continuity_brief: str = "",
+    previous_chapter_tail: str = "",
+    relevant_context: str = "",
 ) -> tuple[str, str]:
     outline = memory.get_outline_for_chapter(chapter_num) or {}
     genre = memory.genre or (memory.story_analysis or {}).get("primary_genre", "未明确")
@@ -108,15 +124,23 @@ def build_writer_prompts(
     if style_prompt.strip():
         system += f"\n\n【额外风格锚点】\n{style_prompt.strip()}"
 
+    if anti_ai_section or rewrite_notes:
+        system += "\n\n【本次重写的针对性修改要求】"
+
+    if anti_ai_section:
+        system += f"\n{anti_ai_section.strip()}"
+
     if rewrite_notes:
         system += (
-            "\n\n【本次重写的针对性修改要求】\n"
-            "Critic 发现了以下问题，请在重写时优先解决，同时保留原稿中的优点：\n"
+            "\nCritic 发现了以下问题，请在重写时优先解决，同时保留原稿中的优点：\n"
             f"{rewrite_notes}"
         )
 
     user = WRITER_USER_PROMPT_TEMPLATE.format(
         writer_context=memory.to_writer_context(),
+        continuity_brief=continuity_brief or "本章无额外连续性约束。",
+        previous_chapter_tail=previous_chapter_tail or "无上一章原文片段。",
+        relevant_context=relevant_context or "无额外历史回调。",
         story_analysis=format_story_analysis_brief(memory.story_analysis),
         craft_research=format_craft_research_brief(memory.craft_research),
         chapter_num=chapter_num,
@@ -138,12 +162,20 @@ def write_chapter(
     style_prompt: str,
     stream_callback: Callable[[str], None],
     rewrite_notes: str = "",
+    anti_ai_section: str = "",
+    continuity_brief: str = "",
+    previous_chapter_tail: str = "",
+    relevant_context: str = "",
 ) -> str:
     system_prompt, user_prompt = build_writer_prompts(
         chapter_num=chapter_num,
         memory=memory,
         style_prompt=style_prompt,
         rewrite_notes=rewrite_notes,
+        anti_ai_section=anti_ai_section,
+        continuity_brief=continuity_brief,
+        previous_chapter_tail=previous_chapter_tail,
+        relevant_context=relevant_context,
     )
 
     chunks: list[str] = []

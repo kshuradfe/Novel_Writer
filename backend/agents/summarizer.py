@@ -24,6 +24,11 @@ SUMMARIZER_SYSTEM_PROMPT = """
 - mood：一个词或短语，供下章承接气氛
 - suspicion_threads：最多 4 条，写清“谁对谁产生了什么怀疑/判断”
 - active_lies：最多 4 条，写清“谁撒了什么谎、隐瞒了什么、假装了什么”
+- opening_state：40-90字，写清本章开场时的人物位置、局势、目标
+- ending_state：60-120字，写清本章结尾时的人物站位、地点、伤势、战力/境界、关键物、当前目标和悬挂问题
+- scene_transition：若本章发生明确时间/地点跳转，写清跳转方式；若没有，写“无显式跳转”
+- continuity_flags：最多 5 条，只写下一章必须承接的硬事实
+- hanging_threads：最多 4 条，写清本章结尾仍悬而未决的问题
 
 【重要原则】
 - 以“后续 Writer 必须记住什么”为标准，而不是以“本章发生了多少事”为标准
@@ -38,7 +43,12 @@ SUMMARIZER_SYSTEM_PROMPT = """
   "key_events": ["", "", ""],
   "mood": "",
   "suspicion_threads": ["A怀疑B...", "..."],
-  "active_lies": ["X谎称...", "..."]
+  "active_lies": ["X谎称...", "..."],
+  "opening_state": "",
+  "ending_state": "",
+  "scene_transition": "",
+  "continuity_flags": ["", ""],
+  "hanging_threads": ["", ""]
 }
 """.strip()
 
@@ -49,7 +59,12 @@ SUMMARY_SCHEMA_HINT = """
   "key_events": ["", "", ""],
   "mood": "",
   "suspicion_threads": ["A怀疑B...", "..."],
-  "active_lies": ["X谎称...", "..."]
+  "active_lies": ["X谎称...", "..."],
+  "opening_state": "",
+  "ending_state": "",
+  "scene_transition": "",
+  "continuity_flags": ["", ""],
+  "hanging_threads": ["", ""]
 }
 """.strip()
 
@@ -125,6 +140,11 @@ def summarize_chapter(
     mood = str(payload.get("mood", "")).strip()
     suspicion_threads = _coerce_list(payload.get("suspicion_threads", []), 4)
     active_lies = _coerce_list(payload.get("active_lies", []), 4)
+    opening_state = str(payload.get("opening_state", "")).strip()[:120]
+    ending_state = str(payload.get("ending_state", "")).strip()[:220]
+    scene_transition = str(payload.get("scene_transition", "")).strip()[:120]
+    continuity_flags = _coerce_list(payload.get("continuity_flags", []), 5)
+    hanging_threads = _coerce_list(payload.get("hanging_threads", []), 4)
 
     return ChapterSummary(
         chapter_num=chapter_num,
@@ -134,4 +154,9 @@ def summarize_chapter(
         mood=mood,
         suspicion_threads=suspicion_threads,
         active_lies=active_lies,
+        opening_state=opening_state,
+        ending_state=ending_state,
+        scene_transition=scene_transition,
+        continuity_flags=continuity_flags,
+        hanging_threads=hanging_threads,
     )

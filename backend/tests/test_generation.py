@@ -4,8 +4,10 @@ import json
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from backend.main import generate_novel
+from backend.memory.store import ChapterSummary, Character, NovelMemory
 from backend.task_manager import TaskManager
 
 
@@ -130,6 +132,11 @@ class GenerationTests(unittest.TestCase):
                 "summary": "林舟回乡后在旧屋里找到浸湿工牌，并确认它与当年火灾死者有关，决定继续追查。",
                 "key_events": ["回到故乡", "发现工牌", "决定追查旧案"],
                 "mood": "压抑",
+                "opening_state": "林舟刚回到旧屋，开始重新检查当年遗物。",
+                "ending_state": "林舟确认工牌属于死者，决定继续追查旧案。",
+                "scene_transition": "无显式跳转",
+                "continuity_flags": ["林舟已确认工牌属于死者"],
+                "hanging_threads": ["旧案背后还有谁在隐瞒？"],
             },
             ensure_ascii=False,
         )
@@ -164,6 +171,115 @@ class GenerationTests(unittest.TestCase):
             self.assertIn("analysis_done", event_types)
             self.assertIn("research_done", event_types)
             self.assertIn("rewriting", event_types)
+
+    def test_generate_novel_queries_vector_context_for_long_resume(self) -> None:
+        critic_pass = json.dumps(
+            {
+                "pass": True,
+                "score": 8.0,
+                "issues": [],
+                "resolved_foreshadows": [],
+                "unresolved_expected": [],
+                "accidental_new_foreshadows": [],
+                "anti_ai_rewrites": [],
+                "praise": "",
+            },
+            ensure_ascii=False,
+        )
+        character_update = '[{"name":"陈邪","current_state":"突破后仍保持警惕，准备进入下一处对峙。"}]'
+        summary = json.dumps(
+            {
+                "summary": "陈邪带着刚突破后的余势进入遗迹外围的新对峙。",
+                "key_events": ["进入遗迹外围", "三方对峙成形"],
+                "mood": "压迫",
+                "opening_state": "陈邪刚结束突破，仍与同伴处在上一场战斗余波中。",
+                "ending_state": "三方势力形成对峙，陈邪已站到遗迹外围的僵局中心。",
+                "scene_transition": "从上一场战斗现场转入遗迹外围，需要明确桥接。",
+                "continuity_flags": ["陈邪刚突破金丹初期", "苏落雪仍在消化陈邪突破带来的震动"],
+                "hanging_threads": ["两人是如何从突破现场抵达遗迹外围的？"],
+            },
+            ensure_ascii=False,
+        )
+
+        client = FakeClient(
+            create_payloads=[critic_pass, character_update, summary],
+            stream_payloads=[["第25章正文。"]],
+        )
+
+        class FakeVectorStore:
+            def __init__(self) -> None:
+                self.added: list[int] = []
+                self.queries: list[str] = []
+
+            def add_chapter(self, chapter_num: int, text: str) -> None:
+                _ = text
+                self.added.append(chapter_num)
+
+            def query_relevant_context(self, query: str, n_results: int = 3) -> list[str]:
+                _ = n_results
+                self.queries.append(query)
+                return ["第12章中叶辰曾在遗迹外围与暗渊阁交手。"]
+
+        fake_vector_store = FakeVectorStore()
+
+        with tempfile.TemporaryDirectory() as tempdir:
+            manager = TaskManager(output_root=Path(tempdir))
+            task_id = manager.create_task("玄幻长篇", 25, "")
+            memory = NovelMemory(
+                title="长篇玄幻",
+                theme="代价与成长",
+                genre="玄幻",
+                outline=[
+                    {
+                        "chapter": index,
+                        "title": f"第{index}章",
+                        "goal": "推进对峙",
+                        "key_event": "局势升级",
+                        "mood": "压迫",
+                    }
+                    for index in range(1, 26)
+                ],
+                characters=[
+                    Character(
+                        name="陈邪",
+                        traits=["冷静", "强硬"],
+                        background="宗门弃徒",
+                        arc="从孤行到承担同伴命运",
+                        current_state="刚突破金丹初期",
+                    )
+                ],
+                chapters=[
+                    ChapterSummary(
+                        chapter_num=24,
+                        title="第24章",
+                        summary="陈邪在战后余波中强行破境。",
+                        key_events=["陈邪突破金丹初期"],
+                        mood="激烈",
+                        ending_state="陈邪刚突破金丹初期，苏落雪跟在他身侧，二人准备继续深入遗迹。",
+                        continuity_flags=["陈邪刚突破金丹初期"],
+                        hanging_threads=["他们如何从战后现场转入遗迹外围？"],
+                    )
+                ],
+            )
+            manager.persist_memory(task_id, memory)
+            manager.save_chapter_text(task_id, 24, "陈邪起身。苏落雪沉默片刻，跟了上去。")
+            manager.update_snapshot(task_id, last_completed_chapter=24, title="长篇玄幻", genre="玄幻")
+
+            with patch("backend.main.build_vector_store", return_value=fake_vector_store):
+                generate_novel(
+                    task_manager=manager,
+                    task_id=task_id,
+                    premise="玄幻长篇",
+                    num_chapters=25,
+                    resume=True,
+                    llm_client=client,
+                    web_research_enabled=False,
+                )
+
+            self.assertGreaterEqual(len(fake_vector_store.queries), 1)
+            self.assertIn("陈邪刚突破金丹初期", fake_vector_store.queries[0])
+            self.assertIn(24, fake_vector_store.added)
+            self.assertIn(25, fake_vector_store.added)
 
 
 if __name__ == "__main__":

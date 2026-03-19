@@ -21,7 +21,7 @@ from backend.task_manager import TaskManager, consume_queue
 
 class StartRequest(BaseModel):
     premise: str = Field(min_length=1)
-    num_chapters: int = Field(ge=1, le=100)
+    num_chapters: int = Field(ge=1, le=50)
     style_hint: str = ""
 
 

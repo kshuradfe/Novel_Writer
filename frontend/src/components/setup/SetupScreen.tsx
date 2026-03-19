@@ -74,7 +74,7 @@ export function SetupScreen({ onStart }: SetupScreenProps) {
               className="chapters-slider"
               type="range"
               min="3"
-              max="30"
+              max="50"
               value={numChapters}
               onChange={(event) => setNumChapters(Number(event.target.value))}
             />

@@ -11,6 +11,13 @@ if __package__ in {None, ""}:
 from backend import config
 from backend.agents.architect import build_blueprint
 from backend.agents.character import update_characters
+from backend.agents.continuity import (
+    build_continuity_brief,
+    build_retrieval_query,
+    chapter_tail,
+    format_continuity_brief,
+    should_use_vector_context,
+)
 from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
 from backend.agents.story_analyzer import analyze_story
@@ -118,6 +125,54 @@ def _rewrite_notes(issues: list[dict[str, Any]]) -> str:
     return "\n".join(lines)
 
 
+def _anti_ai_rewrite_section(review: dict[str, Any]) -> str:
+    anti_ai = review.get("anti_ai_rewrites", [])
+    if not anti_ai:
+        return ""
+
+    rewrite_instructions = "\n".join(
+        [
+            f"- [{item.get('location', '未知位置')}] "
+            f"{item.get('problem', 'AI痕迹问题')} → "
+            f"{item.get('rewrite_instruction', '请按审稿意见重写该处')}"
+            for item in anti_ai
+        ]
+    )
+    return (
+        "【AI味修改指令——逐条执行，不可跳过】\n"
+        "以下问题由审稿编辑标注，必须在重写时逐条处理：\n"
+        f"{rewrite_instructions}"
+    )
+
+
+def _prime_vector_store(task_manager: TaskManager, task_id: str, memory: NovelMemory, vector_store: Any) -> None:
+    for chapter in memory.chapters:
+        try:
+            text = task_manager.read_chapter_text(task_id, chapter.chapter_num)
+        except FileNotFoundError:
+            continue
+        vector_store.add_chapter(chapter.chapter_num, text)
+
+
+def _repair_recent_continuity_memory(
+    client: Any,
+    task_manager: TaskManager,
+    task_id: str,
+    memory: NovelMemory,
+    chapters_back: int = 3,
+) -> None:
+    recent = memory.chapters[-chapters_back:]
+    for chapter in recent:
+        if chapter.ending_state and chapter.continuity_flags:
+            continue
+        try:
+            chapter_text = task_manager.read_chapter_text(task_id, chapter.chapter_num)
+        except FileNotFoundError:
+            continue
+        refreshed = summarize_chapter(client, chapter_text, chapter.chapter_num, chapter.title)
+        memory.add_chapter(refreshed)
+
+
 def generate_novel(
     task_manager: TaskManager,
     task_id: str,
@@ -129,7 +184,6 @@ def generate_novel(
     web_research_enabled: bool | None = None,
 ) -> None:
     client = llm_client or get_llm_client()
-    vector_store = build_vector_store(enabled=False)
     style_prompt = _style_prompt(style_hint)
     use_web_research = config.ENABLE_WEB_RESEARCH if web_research_enabled is None else web_research_enabled
 
@@ -200,13 +254,47 @@ def generate_novel(
                 craft_research=memory.craft_research,
             )
 
+        planned_total_chapters = len(memory.outline) or num_chapters
+        vector_store = build_vector_store(enabled=should_use_vector_context(memory, planned_total_chapters))
+
+        if resume and memory.chapters:
+            _repair_recent_continuity_memory(client, task_manager, task_id, memory)
+            task_manager.persist_memory(task_id, memory)
+            _prime_vector_store(task_manager, task_id, memory, vector_store)
+
         snapshot = task_manager.get_snapshot(task_id)
         start_chapter = snapshot.get("last_completed_chapter", 0) + 1
-        total_chapters = len(memory.outline) or num_chapters
+        total_chapters = planned_total_chapters
 
         for chapter_num in range(start_chapter, total_chapters + 1):
             rewrite_notes = ""
+            anti_ai_section = ""
             for attempt in range(config.MAX_CRITIC_RETRIES + 1):
+                previous_tail = ""
+                if chapter_num > 1:
+                    try:
+                        previous_tail = chapter_tail(task_manager.read_chapter_text(task_id, chapter_num - 1))
+                    except FileNotFoundError:
+                        previous_tail = ""
+
+                retrieval_query = build_retrieval_query(memory, chapter_num)
+                relevant_contexts = vector_store.query_relevant_context(retrieval_query, n_results=3)
+                continuity_brief = build_continuity_brief(
+                    memory=memory,
+                    chapter_num=chapter_num,
+                    previous_chapter_tail=previous_tail,
+                    relevant_contexts=relevant_contexts,
+                )
+                continuity_text = format_continuity_brief(continuity_brief)
+                relevant_context_text = (
+                    "\n\n".join(
+                        f"相关历史片段 {index}：\n{snippet}"
+                        for index, snippet in enumerate(relevant_contexts[:3], start=1)
+                        if snippet.strip()
+                    )
+                    or "无额外历史回调。"
+                )
+
                 task_manager.emit(
                     task_id,
                     "writing_start",
@@ -221,10 +309,21 @@ def generate_novel(
                         task_id, "writing_token", {"token": token}
                     ),
                     rewrite_notes=rewrite_notes,
+                    anti_ai_section=anti_ai_section,
+                    continuity_brief=continuity_text,
+                    previous_chapter_tail=previous_tail,
+                    relevant_context=relevant_context_text,
                 )
 
                 task_manager.emit(task_id, "critic_start", {"chapter": chapter_num})
-                review = critique_chapter(client, chapter_text, chapter_num, memory)
+                review = critique_chapter(
+                    client,
+                    chapter_text,
+                    chapter_num,
+                    memory,
+                    previous_chapter_tail=previous_tail,
+                    continuity_brief=continuity_text,
+                )
                 task_manager.emit(task_id, "critic_done", {"review": review, "chapter": chapter_num})
 
                 if review.get("pass") or attempt == config.MAX_CRITIC_RETRIES:
@@ -260,6 +359,7 @@ def generate_novel(
                     break
 
                 rewrite_notes = _rewrite_notes(review.get("issues", []))
+                anti_ai_section = _anti_ai_rewrite_section(review)
                 task_manager.emit(
                     task_id,
                     "rewriting",

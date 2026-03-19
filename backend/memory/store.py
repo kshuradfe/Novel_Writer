@@ -38,6 +38,11 @@ class ChapterSummary:
     mood: str
     suspicion_threads: list[str] = field(default_factory=list)
     active_lies: list[str] = field(default_factory=list)
+    opening_state: str = ""
+    ending_state: str = ""
+    scene_transition: str = ""
+    continuity_flags: list[str] = field(default_factory=list)
+    hanging_threads: list[str] = field(default_factory=list)
 
 
 def _coerce_list(value: Any) -> list[str]:
@@ -94,12 +99,22 @@ class NovelMemory:
                 f"第{chapter.chapter_num}章《{chapter.title}》",
                 f"摘要：{chapter.summary}",
             ]
+            if chapter.opening_state:
+                lines.append(f"开场状态：{chapter.opening_state}")
+            if chapter.ending_state:
+                lines.append(f"收束状态：{chapter.ending_state}")
             if chapter.key_events:
                 lines.append("关键事件：" + "；".join(chapter.key_events))
             if chapter.suspicion_threads:
                 lines.append("怀疑关系：" + "；".join(chapter.suspicion_threads))
             if chapter.active_lies:
                 lines.append("谎言与隐瞒：" + "；".join(chapter.active_lies))
+            if chapter.scene_transition:
+                lines.append(f"转场记录：{chapter.scene_transition}")
+            if chapter.continuity_flags:
+                lines.append("下一章必须承接：" + "；".join(chapter.continuity_flags))
+            if chapter.hanging_threads:
+                lines.append("悬挂问题：" + "；".join(chapter.hanging_threads))
             if chapter.mood:
                 lines.append(f"基调：{chapter.mood}")
             blocks.append("\n".join(lines))
@@ -110,6 +125,17 @@ class NovelMemory:
             if int(item.get("chapter", 0)) == chapter_num:
                 return item
         return None
+
+    def get_chapter_summary(self, chapter_num: int) -> ChapterSummary | None:
+        for item in self.chapters:
+            if item.chapter_num == chapter_num:
+                return item
+        return None
+
+    def get_previous_chapter_summary(self, chapter_num: int) -> ChapterSummary | None:
+        if chapter_num <= 1:
+            return None
+        return self.get_chapter_summary(chapter_num - 1)
 
     def to_writer_context(self) -> str:
         sections: list[str] = []
@@ -137,6 +163,21 @@ class NovelMemory:
             sections.append("人物状态：\n" + "\n".join(character_lines))
 
         sections.append("近期剧情：\n" + self.get_recent_context())
+
+        previous = self.get_previous_chapter_summary(len(self.chapters) + 1)
+        if previous:
+            if previous.ending_state:
+                sections.append("上一章结束状态：\n" + previous.ending_state)
+            if previous.continuity_flags:
+                sections.append(
+                    "当前必须承接的连续性事实：\n"
+                    + "\n".join([f"- {item}" for item in previous.continuity_flags])
+                )
+            if previous.hanging_threads:
+                sections.append(
+                    "未兑现的悬挂问题：\n"
+                    + "\n".join([f"- {item}" for item in previous.hanging_threads])
+                )
 
         pending_resolutions = self.get_pending_foreshadows(len(self.chapters) + 1)
         if pending_resolutions:
@@ -200,6 +241,11 @@ class NovelMemory:
                     mood=str(item.get("mood", "")),
                     suspicion_threads=_coerce_list(item.get("suspicion_threads", [])),
                     active_lies=_coerce_list(item.get("active_lies", [])),
+                    opening_state=str(item.get("opening_state", "")),
+                    ending_state=str(item.get("ending_state", "")),
+                    scene_transition=str(item.get("scene_transition", "")),
+                    continuity_flags=_coerce_list(item.get("continuity_flags", [])),
+                    hanging_threads=_coerce_list(item.get("hanging_threads", [])),
                 )
                 for item in payload.get("chapters", [])
             ],
