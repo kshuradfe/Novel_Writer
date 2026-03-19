@@ -126,6 +126,10 @@ class NovelMemory:
                 return item
         return None
 
+    def get_chapter_function(self, chapter_num: int) -> str:
+        outline = self.get_outline_for_chapter(chapter_num) or {}
+        return str(outline.get("chapter_function", "")).strip()
+
     def get_chapter_summary(self, chapter_num: int) -> ChapterSummary | None:
         for item in self.chapters:
             if item.chapter_num == chapter_num:
@@ -136,6 +140,10 @@ class NovelMemory:
         if chapter_num <= 1:
             return None
         return self.get_chapter_summary(chapter_num - 1)
+
+    def get_recent_chapter_summaries_before(self, chapter_num: int, limit: int = 3) -> list[ChapterSummary]:
+        previous = [item for item in self.chapters if item.chapter_num < chapter_num]
+        return previous[-limit:]
 
     def to_writer_context(self) -> str:
         sections: list[str] = []

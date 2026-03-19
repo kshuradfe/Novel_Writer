@@ -20,6 +20,7 @@ from backend.agents.continuity import (
 )
 from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
+from backend.agents.review_context import build_chapter_review_context
 from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
 from backend.agents.writer import write_chapter
@@ -92,12 +93,9 @@ def _build_provider_clients() -> dict[str, Any]:
 def get_llm_client() -> Any:
     provider_clients = _build_provider_clients()
     required_providers = {provider_for_model(config.MODEL_STRONG), provider_for_model(config.MODEL_FAST)}
-
     missing = [provider for provider in required_providers if provider not in provider_clients]
     if missing:
-        missing_names = ", ".join(sorted(missing))
-        raise RuntimeError(f"Missing API credentials for provider(s): {missing_names}")
-
+        raise RuntimeError(f"Missing API credentials for provider(s): {', '.join(sorted(missing))}")
     return RoutedClient(provider_clients)
 
 
@@ -115,8 +113,29 @@ def _style_prompt(style_hint: str) -> str:
     )
 
 
-def _rewrite_notes(issues: list[dict[str, Any]]) -> str:
-    lines = []
+def _is_cross_chapter_issue(issue: dict[str, Any]) -> bool:
+    joined = " ".join(str(issue.get(key, "")) for key in ("location", "description", "suggestion"))
+    keywords = ["上一章", "前3章", "前3", "与第", "章节功能", "重复前章", "兑现过早", "漂移"]
+    return any(keyword in joined for keyword in keywords)
+
+
+def _rewrite_notes(review: dict[str, Any]) -> str:
+    lines: list[str] = []
+
+    outline_adjustment_note = str(review.get("outline_adjustment_note", "")).strip()
+    if outline_adjustment_note:
+        lines.append(f"- [outline_adjustment] {outline_adjustment_note}")
+
+    cross_findings = review.get("cross_chapter_findings", [])
+    if isinstance(cross_findings, list):
+        for finding in cross_findings:
+            finding_text = str(finding).strip()
+            if finding_text:
+                lines.append(f"- [cross_chapter] {finding_text}")
+
+    issues = list(review.get("issues", []))
+    issues.sort(key=lambda item: (0 if _is_cross_chapter_issue(item) else 1, item.get("type", "")))
+
     for issue in issues:
         lines.append(
             f"- [{issue.get('type', 'issue')}/{issue.get('severity', 'minor')}] "
@@ -294,6 +313,14 @@ def generate_novel(
                     )
                     or "无额外历史回调。"
                 )
+                review_context = build_chapter_review_context(
+                    task_manager=task_manager,
+                    task_id=task_id,
+                    memory=memory,
+                    chapter_num=chapter_num,
+                    total_chapters=total_chapters,
+                    relevant_contexts=relevant_contexts,
+                )
 
                 task_manager.emit(
                     task_id,
@@ -323,6 +350,7 @@ def generate_novel(
                     memory,
                     previous_chapter_tail=previous_tail,
                     continuity_brief=continuity_text,
+                    review_context=review_context,
                 )
                 task_manager.emit(task_id, "critic_done", {"review": review, "chapter": chapter_num})
 
@@ -358,7 +386,7 @@ def generate_novel(
                     )
                     break
 
-                rewrite_notes = _rewrite_notes(review.get("issues", []))
+                rewrite_notes = _rewrite_notes(review)
                 anti_ai_section = _anti_ai_rewrite_section(review)
                 task_manager.emit(
                     task_id,

@@ -3,7 +3,10 @@ from __future__ import annotations
 from backend.memory.store import NovelMemory
 
 
-def get_instructions(chapter_num: int, memory: NovelMemory) -> str:
+def get_instructions(chapter_num: int, memory: NovelMemory, guidance_mode: str = "instruction") -> str:
+    if guidance_mode != "instruction":
+        raise ValueError(f"Unsupported foreshadow guidance mode: {guidance_mode}")
+
     to_plant = memory.get_foreshadows_to_plant(chapter_num)
     to_resolve = memory.get_pending_foreshadows(chapter_num)
 
