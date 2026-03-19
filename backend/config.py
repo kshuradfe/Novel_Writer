@@ -17,8 +17,8 @@ ANTHROPIC_API_KEY = os.getenv("ANTHROPIC_API_KEY")
 ANTHROPIC_BASE_URL = os.getenv("ANTHROPIC_BASE_URL", "").strip() or None
 MINIMAX_API_KEY = os.getenv("MINIMAX_API_KEY")
 MINIMAX_BASE_URL = os.getenv("MINIMAX_BASE_URL", "https://api.minimaxi.com/anthropic").strip() or None
-MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "MiniMax M2.5")
-MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "MiniMax M2.5")
+MODEL_STRONG = os.getenv("NOVEL_AGENT_MODEL_STRONG", "MiniMax M2.7")
+MODEL_FAST = os.getenv("NOVEL_AGENT_MODEL_FAST", "MiniMax M2.7")
 
 STYLE_PROMPT = """
 你是一位掌握多种文学流派的专业小说作家，能够根据指定风格锚点进行精准的文体模仿与创作。
