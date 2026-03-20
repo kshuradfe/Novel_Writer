@@ -20,6 +20,7 @@ from backend.agents.continuity import (
 )
 from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
+from backend.agents.outline_adjuster import adjust_future_outline
 from backend.agents.review_context import build_chapter_review_context
 from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
@@ -171,6 +172,52 @@ def _prime_vector_store(task_manager: TaskManager, task_id: str, memory: NovelMe
         except FileNotFoundError:
             continue
         vector_store.add_chapter(chapter.chapter_num, text)
+
+
+def _apply_outline_adjustment(
+    client: Any,
+    task_manager: TaskManager,
+    task_id: str,
+    memory: NovelMemory,
+    current_chapter: int,
+    review: dict[str, Any],
+    chapter_text: str,
+    chapter_summary: str,
+) -> None:
+    adjustment_note = str(review.get("outline_adjustment_note", "")).strip()
+    if not adjustment_note:
+        return
+
+    updated_future_outline = adjust_future_outline(
+        client=client,
+        memory=memory,
+        current_chapter=current_chapter,
+        adjustment_note=adjustment_note,
+        chapter_text=chapter_text,
+        chapter_summary=chapter_summary,
+    )
+    if not updated_future_outline:
+        return
+
+    future_by_chapter = {int(item["chapter"]): item for item in updated_future_outline}
+    merged_outline: list[dict[str, Any]] = []
+    for item in memory.outline:
+        chapter = int(item.get("chapter", 0))
+        merged_outline.append(future_by_chapter.get(chapter, item))
+
+    memory.outline = merged_outline
+    task_manager.persist_memory(task_id, memory)
+    task_manager.save_blueprint(
+        task_id,
+        {
+            "title": memory.title,
+            "theme": memory.theme,
+            "genre": memory.genre,
+            "outline": memory.outline,
+            "foreshadows": [item.__dict__ for item in memory.foreshadows],
+            "characters": [item.__dict__ for item in memory.characters],
+        },
+    )
 
 
 def _repair_recent_continuity_memory(
@@ -363,6 +410,16 @@ def generate_novel(
                     chapter_title = outline.get("title", f"第{chapter_num}章")
                     summary = summarize_chapter(client, chapter_text, chapter_num, chapter_title)
                     memory.add_chapter(summary)
+                    _apply_outline_adjustment(
+                        client=client,
+                        task_manager=task_manager,
+                        task_id=task_id,
+                        memory=memory,
+                        current_chapter=chapter_num,
+                        review=review,
+                        chapter_text=chapter_text,
+                        chapter_summary=summary.summary,
+                    )
                     task_manager.save_chapter_text(task_id, chapter_num, chapter_text)
                     task_manager.persist_memory(task_id, memory)
                     vector_store.add_chapter(chapter_num, chapter_text)
