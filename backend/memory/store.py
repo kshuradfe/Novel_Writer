@@ -21,12 +21,40 @@ class ForeshadowItem:
 
 
 @dataclass
+class CharacterRelation:
+    target: str
+    surface: str
+    underlying: str
+    last_interaction: str
+    trust_level: str
+
+
+@dataclass
+class CharacterKnowledge:
+    critical_secrets: list[str] = field(default_factory=list)
+    suspects: list[str] = field(default_factory=list)
+    wrong_beliefs: list[str] = field(default_factory=list)
+
+
+@dataclass
+class CharacterAgenda:
+    immediate: str = ""
+    deferred: str = ""
+    concealed: str = ""
+
+
+@dataclass
 class Character:
     name: str
     traits: list[str]
     background: str
     arc: str
     current_state: str
+    relations: list[CharacterRelation] = field(default_factory=list)
+    knowledge: CharacterKnowledge = field(default_factory=CharacterKnowledge)
+    agenda: CharacterAgenda = field(default_factory=CharacterAgenda)
+    inner_voice: str = ""
+    physical_and_buffs: str = ""
 
 
 @dataclass
@@ -47,10 +75,25 @@ class ChapterSummary:
 
 def _coerce_list(value: Any) -> list[str]:
     if isinstance(value, list):
-        return [str(item).strip() for item in value if str(item).strip()]
+        cleaned: list[str] = []
+        for item in value:
+            text = str(item).strip()
+            if text:
+                cleaned.append(text)
+        return cleaned
     if isinstance(value, str) and value.strip():
         return [value.strip()]
     return []
+
+
+def _join_lines(items: list[str], title: str) -> str:
+    if not items:
+        return ""
+    return title + "\n" + "\n".join(f"- {item}" for item in items)
+
+
+def serialize_character(character: Character) -> dict[str, Any]:
+    return asdict(character)
 
 
 @dataclass
@@ -162,12 +205,24 @@ class NovelMemory:
                 sections.append("当前写作重点：" + "；".join(focus))
 
         if self.characters:
-            character_lines = []
+            character_lines: list[str] = []
             for character in self.characters:
-                trait_text = "、".join(character.traits)
-                character_lines.append(
-                    f"- {character.name} | 特征：{trait_text} | 当前状态：{character.current_state}"
-                )
+                parts = [
+                    f"- {character.name}",
+                    f"特征：{'、'.join(character.traits)}" if character.traits else "",
+                    f"当前状态：{character.current_state}" if character.current_state else "",
+                    f"身体与特殊状态：{character.physical_and_buffs}" if character.physical_and_buffs else "",
+                    f"此刻想做：{character.agenda.immediate}" if character.agenda.immediate else "",
+                    f"未完成决定：{character.agenda.deferred}" if character.agenda.deferred else "",
+                    f"正在掩盖：{character.agenda.concealed}" if character.agenda.concealed else "",
+                ]
+                if character.knowledge.critical_secrets:
+                    parts.append("关键信息：" + "；".join(character.knowledge.critical_secrets))
+                if character.knowledge.suspects:
+                    parts.append("怀疑对象：" + "；".join(character.knowledge.suspects))
+                if character.knowledge.wrong_beliefs:
+                    parts.append("错误认知：" + "；".join(character.knowledge.wrong_beliefs))
+                character_lines.append(" | ".join(part for part in parts if part))
             sections.append("人物状态：\n" + "\n".join(character_lines))
 
         sections.append("近期剧情：\n" + self.get_recent_context())
@@ -177,25 +232,17 @@ class NovelMemory:
             if previous.ending_state:
                 sections.append("上一章结束状态：\n" + previous.ending_state)
             if previous.continuity_flags:
-                sections.append(
-                    "当前必须承接的连续性事实：\n"
-                    + "\n".join([f"- {item}" for item in previous.continuity_flags])
-                )
+                sections.append(_join_lines(previous.continuity_flags, "当前必须承接的连续性事实："))
             if previous.hanging_threads:
-                sections.append(
-                    "未兑现的悬挂问题：\n"
-                    + "\n".join([f"- {item}" for item in previous.hanging_threads])
-                )
+                sections.append(_join_lines(previous.hanging_threads, "未兑现的悬挂问题："))
 
         pending_resolutions = self.get_pending_foreshadows(len(self.chapters) + 1)
         if pending_resolutions:
             sections.append(
                 "待回收伏笔：\n"
                 + "\n".join(
-                    [
-                        f"- {item.id}: {item.content} | 预计在第{item.resolve_chapter}章回收"
-                        for item in pending_resolutions
-                    ]
+                    f"- {item.id}: {item.content} | 预计在第{item.resolve_chapter}章回收"
+                    for item in pending_resolutions
                 )
             )
 
@@ -221,11 +268,52 @@ class NovelMemory:
             "genre": self.genre,
             "outline": self.outline,
             "foreshadows": [asdict(item) for item in self.foreshadows],
-            "characters": [asdict(item) for item in self.characters],
+            "characters": [serialize_character(item) for item in self.characters],
             "chapters": [asdict(item) for item in self.chapters],
             "story_analysis": self.story_analysis,
             "craft_research": self.craft_research,
         }
+
+    @classmethod
+    def _character_from_dict(cls, item: dict[str, Any]) -> Character:
+        relations = [
+            CharacterRelation(
+                target=str(rel.get("target", "")),
+                surface=str(rel.get("surface", "")),
+                underlying=str(rel.get("underlying", "")),
+                last_interaction=str(rel.get("last_interaction", "")),
+                trust_level=str(rel.get("trust_level", "")),
+            )
+            for rel in item.get("relations", [])
+            if isinstance(rel, dict)
+        ]
+
+        raw_knowledge = item.get("knowledge", {}) or {}
+        knowledge = CharacterKnowledge(
+            critical_secrets=_coerce_list(raw_knowledge.get("critical_secrets") or raw_knowledge.get("knows", [])),
+            suspects=_coerce_list(raw_knowledge.get("suspects", [])),
+            wrong_beliefs=_coerce_list(raw_knowledge.get("wrong_beliefs", [])),
+        )
+
+        raw_agenda = item.get("agenda", {}) or {}
+        agenda = CharacterAgenda(
+            immediate=str(raw_agenda.get("immediate", "")),
+            deferred=str(raw_agenda.get("deferred", "")),
+            concealed=str(raw_agenda.get("concealed", "")),
+        )
+
+        return Character(
+            name=str(item.get("name", "")),
+            traits=_coerce_list(item.get("traits", [])),
+            background=str(item.get("background", "")),
+            arc=str(item.get("arc", "")),
+            current_state=str(item.get("current_state", "")),
+            relations=relations,
+            knowledge=knowledge,
+            agenda=agenda,
+            inner_voice=str(item.get("inner_voice", "")),
+            physical_and_buffs=str(item.get("physical_and_buffs", "")),
+        )
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "NovelMemory":
@@ -234,12 +322,8 @@ class NovelMemory:
             theme=str(payload.get("theme", "")),
             genre=str(payload.get("genre", "")),
             outline=list(payload.get("outline", [])),
-            foreshadows=[
-                ForeshadowItem(**item) for item in payload.get("foreshadows", [])
-            ],
-            characters=[
-                Character(**item) for item in payload.get("characters", [])
-            ],
+            foreshadows=[ForeshadowItem(**item) for item in payload.get("foreshadows", [])],
+            characters=[cls._character_from_dict(item) for item in payload.get("characters", [])],
             chapters=[
                 ChapterSummary(
                     chapter_num=int(item.get("chapter_num", 0)),

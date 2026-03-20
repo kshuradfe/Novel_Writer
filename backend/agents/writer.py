@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend import config
+from backend.agents.character_context import build_character_context_for_writer
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.foreshadow import get_instructions
@@ -133,6 +134,12 @@ def build_writer_prompts(
 ) -> tuple[str, str]:
     outline = memory.get_outline_for_chapter(chapter_num) or {}
     genre = memory.genre or (memory.story_analysis or {}).get("primary_genre", "未明确")
+    pov_name = str(outline.get("pov", "")).strip()
+    writer_context = build_character_context_for_writer(
+        characters=memory.characters,
+        pov_name=pov_name,
+        visible_names=None,
+    )
 
     system = WRITER_SYSTEM_PROMPT_BASE.format(
         MIN_WORDS=config.MIN_CHAPTER_WORDS,
@@ -156,7 +163,7 @@ def build_writer_prompts(
         )
 
     user = WRITER_USER_PROMPT_TEMPLATE.format(
-        writer_context=memory.to_writer_context(),
+        writer_context=writer_context,
         continuity_brief=continuity_brief or "本章无额外连续性约束。",
         previous_chapter_tail=previous_chapter_tail or "无上一章原文片段。",
         relevant_context=relevant_context or "无额外历史回调。",

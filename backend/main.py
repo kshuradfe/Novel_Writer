@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import traceback
+from dataclasses import asdict
 from pathlib import Path
 from typing import Any
 
@@ -215,7 +216,7 @@ def _apply_outline_adjustment(
             "genre": memory.genre,
             "outline": memory.outline,
             "foreshadows": [item.__dict__ for item in memory.foreshadows],
-            "characters": [item.__dict__ for item in memory.characters],
+            "characters": [asdict(item) for item in memory.characters],
         },
     )
 
@@ -297,8 +298,8 @@ def generate_novel(
                 {
                     "title": memory.title,
                     "genre": memory.genre,
-                    "foreshadows": [item.__dict__ for item in memory.foreshadows],
-                    "characters": [item.__dict__ for item in memory.characters],
+                    "foreshadows": [asdict(item) for item in memory.foreshadows],
+                    "characters": [asdict(item) for item in memory.characters],
                     "total_chapters": len(memory.outline),
                     "stats": memory.get_stats(),
                     "story_analysis": memory.story_analysis,
@@ -313,8 +314,8 @@ def generate_novel(
                 current_agent="Writer",
                 title=memory.title,
                 genre=memory.genre,
-                foreshadows=[item.__dict__ for item in memory.foreshadows],
-                characters=[item.__dict__ for item in memory.characters],
+                foreshadows=[asdict(item) for item in memory.foreshadows],
+                characters=[asdict(item) for item in memory.characters],
                 stats=memory.get_stats(),
                 story_analysis=memory.story_analysis,
                 craft_research=memory.craft_research,
@@ -432,8 +433,8 @@ def generate_novel(
                             "title": chapter_title,
                             "score": review.get("score", 0),
                             "resolved_foreshadows": review.get("resolved_foreshadows", []),
-                            "characters": [item.__dict__ for item in memory.characters],
-                            "foreshadows": [item.__dict__ for item in memory.foreshadows],
+                            "characters": [asdict(item) for item in memory.characters],
+                            "foreshadows": [asdict(item) for item in memory.foreshadows],
                             "mood": summary.mood,
                             "stats": memory.get_stats(),
                             "character_updates": character_updates,

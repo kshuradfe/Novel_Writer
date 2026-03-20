@@ -4,7 +4,15 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from backend.memory.store import ChapterSummary, Character, ForeshadowItem, NovelMemory
+from backend.memory.store import (
+    ChapterSummary,
+    Character,
+    CharacterAgenda,
+    CharacterKnowledge,
+    CharacterRelation,
+    ForeshadowItem,
+    NovelMemory,
+)
 
 
 class NovelMemoryTests(unittest.TestCase):
@@ -31,6 +39,27 @@ class NovelMemoryTests(unittest.TestCase):
                     background="记者",
                     arc="学会直面真相",
                     current_state="刚回到故乡",
+                    relations=[
+                        CharacterRelation(
+                            target="唐雨",
+                            surface="保持礼貌",
+                            underlying="对她有防备",
+                            last_interaction="第0章：雨夜重逢",
+                            trust_level="半信半疑",
+                        )
+                    ],
+                    knowledge=CharacterKnowledge(
+                        critical_secrets=["火灾现场有第二个人的足迹"],
+                        suspects=["唐雨"],
+                        wrong_beliefs=["以为沈默完全不知情"],
+                    ),
+                    agenda=CharacterAgenda(
+                        immediate="再次搜查旧宅",
+                        deferred="查出关于火灾的见证人",
+                        concealed="不让唐雨知道自己在怀疑她",
+                    ),
+                    inner_voice="她没有说实话，但现在还不能逼她。",
+                    physical_and_buffs="左膝旧伤遇寒后隐隐作痛",
                 )
             ],
         )
@@ -51,7 +80,7 @@ class NovelMemoryTests(unittest.TestCase):
                 summary="林舟回乡后发现旧案留下的异常痕迹。",
                 key_events=["回到故乡", "发现黑伞"],
                 mood="压抑",
-                suspicion_threads=["林舟开始怀疑沈默在隐瞒当年的目击经历"],
+                suspicion_threads=["林舟开始怀疑沈默在隐瞒当年的目击经过"],
                 active_lies=["沈默谎称自己从未见过那把黑伞"],
                 opening_state="林舟刚回到故乡，仍在观察旧宅里的异样。",
                 ending_state="林舟站在旧宅门口，确认黑伞和旧案有关，决定继续查下去。",
@@ -61,7 +90,7 @@ class NovelMemoryTests(unittest.TestCase):
             )
         )
         recent_context = self.memory.get_recent_context()
-        self.assertIn("林舟回乡后发现旧案", recent_context)
+        self.assertIn("林舟回乡后发现旧案留下的异常痕迹。", recent_context)
         self.assertIn("怀疑关系", recent_context)
         self.assertIn("谎言与隐瞒", recent_context)
         self.assertIn("收束状态", recent_context)
@@ -73,8 +102,9 @@ class NovelMemoryTests(unittest.TestCase):
         self.assertIn("沈默谎称自己从未见过那把黑伞", writer_context)
         self.assertIn("上一章结束状态", writer_context)
         self.assertIn("当前必须承接的连续性事实", writer_context)
+        self.assertIn("未完成决定", writer_context)
 
-    def test_save_and_load_round_trip_preserves_state_memory(self) -> None:
+    def test_save_and_load_round_trip_preserves_character_state(self) -> None:
         self.memory.add_chapter(
             ChapterSummary(
                 chapter_num=1,
@@ -102,6 +132,33 @@ class NovelMemoryTests(unittest.TestCase):
             self.assertEqual(loaded.chapters[0].active_lies[0], "唐雨隐瞒了她认识死者的事实")
             self.assertEqual(loaded.chapters[0].continuity_flags[0], "唐雨仍隐瞒自己认识死者")
             self.assertEqual(loaded.chapters[0].ending_state, "唐雨带着隐瞒回到房间，林舟开始怀疑她。")
+            self.assertEqual(loaded.characters[0].relations[0].target, "唐雨")
+            self.assertEqual(loaded.characters[0].knowledge.suspects[0], "唐雨")
+            self.assertEqual(loaded.characters[0].agenda.deferred, "查出关于火灾的见证人")
+            self.assertEqual(loaded.characters[0].inner_voice, "她没有说实话，但现在还不能逼她。")
+            self.assertEqual(loaded.characters[0].physical_and_buffs, "左膝旧伤遇寒后隐隐作痛")
+
+    def test_load_old_character_format_is_backward_compatible(self) -> None:
+        payload = {
+            "title": "旧格式测试",
+            "characters": [
+                {
+                    "name": "林舟",
+                    "traits": ["克制"],
+                    "background": "记者",
+                    "arc": "直面真相",
+                    "current_state": "保持观察",
+                }
+            ],
+            "chapters": [],
+            "foreshadows": [],
+            "outline": [],
+        }
+        loaded = NovelMemory.from_dict(payload)
+        self.assertEqual(loaded.characters[0].name, "林舟")
+        self.assertEqual(loaded.characters[0].knowledge.critical_secrets, [])
+        self.assertEqual(loaded.characters[0].agenda.deferred, "")
+        self.assertEqual(loaded.characters[0].relations, [])
 
 
 if __name__ == "__main__":

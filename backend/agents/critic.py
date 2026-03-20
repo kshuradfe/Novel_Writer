@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
+from backend.agents.character_context import build_relationship_snapshot_for_critic
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.review_context import format_chapter_review_context
@@ -201,6 +202,7 @@ def critique_chapter(
 ) -> dict[str, Any]:
     pending = memory.get_pending_foreshadows(chapter_num)
     previous = memory.get_previous_chapter_summary(chapter_num)
+    relationship_snapshot = build_relationship_snapshot_for_critic(memory.characters)
     pending_text = "\n".join(
         [f"- {item.id}: {item.content} | 回收手法：{item.how_to_resolve}" for item in pending]
     ) or "本章无必须回收的伏笔。"
@@ -219,6 +221,7 @@ def critique_chapter(
                         "故事定位分析：\n" + format_story_analysis_brief(memory.story_analysis),
                         "外部写作研究：\n" + format_craft_research_brief(memory.craft_research),
                         "人物档案与近期上下文：\n" + memory.to_writer_context(),
+                        "当前人物关系网络（有向）：\n" + relationship_snapshot,
                         "上一章结束状态：\n"
                         + (previous.ending_state if previous and previous.ending_state else "无上一章结束状态。"),
                         "上一章原文收束片段：\n" + (previous_chapter_tail or "无上一章原文片段。"),

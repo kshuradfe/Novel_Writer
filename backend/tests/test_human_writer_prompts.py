@@ -61,11 +61,16 @@ class HumanWriterPromptTests(unittest.TestCase):
         self.assertIn("故弄玄虚/叙事疲劳", CRITIC_SYSTEM_PROMPT)
         self.assertIn("频繁使用“不对”“除非”“可是”“难道”", CRITIC_SYSTEM_PROMPT)
 
-    def test_architect_prompt_contains_elastic_node_and_anti_climax(self) -> None:
+    def test_architect_prompt_contains_elastic_node_and_character_memory_fields(self) -> None:
         self.assertIn("弹性", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("反高潮", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("emotional_goal", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("elasticity_note", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("relations", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("knowledge.critical_secrets", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("agenda.immediate", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("inner_voice", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("physical_and_buffs", ARCHITECT_SYSTEM_PROMPT)
 
     def test_critic_json_allows_outline_adjustment_note(self) -> None:
         payload = parse_json_block(
@@ -89,7 +94,7 @@ class HumanWriterPromptTests(unittest.TestCase):
         self.assertIn("outline_adjustment_note", payload)
         self.assertIn("关系余震", payload["outline_adjustment_note"])
 
-    def test_normalize_blueprint_keeps_new_outline_fields_backward_compatible(self) -> None:
+    def test_normalize_blueprint_keeps_new_outline_and_character_fields_backward_compatible(self) -> None:
         blueprint = {
             "title": "测试小说",
             "theme": "误解与真相",
@@ -99,12 +104,26 @@ class HumanWriterPromptTests(unittest.TestCase):
                 {"chapter": 2, "title": "二", "goal": "", "key_event": "", "mood": ""},
             ],
             "foreshadows": [],
-            "characters": [],
+            "characters": [
+                {
+                    "name": "林舟",
+                    "traits": ["克制"],
+                    "background": "记者",
+                    "arc": "直面真相",
+                    "current_state": "保持观察",
+                }
+            ],
         }
         normalized = _normalize_blueprint(blueprint, 2)
         self.assertEqual(normalized["outline"][0]["emotional_goal"], "")
         self.assertEqual(normalized["outline"][0]["elasticity_note"], "")
+        self.assertEqual(normalized["outline"][0]["pov"], "")
         self.assertTrue(normalized["outline"][0]["chapter_function"])
+        self.assertEqual(normalized["characters"][0]["relations"], [])
+        self.assertEqual(normalized["characters"][0]["knowledge"]["critical_secrets"], [])
+        self.assertEqual(normalized["characters"][0]["agenda"]["deferred"], "")
+        self.assertEqual(normalized["characters"][0]["inner_voice"], "")
+        self.assertEqual(normalized["characters"][0]["physical_and_buffs"], "")
 
     def test_rewrite_notes_prioritize_outline_adjustment(self) -> None:
         notes = _rewrite_notes(

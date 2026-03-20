@@ -6,12 +6,11 @@ from backend import config
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.story_structure import ensure_outline_functions
-from backend.memory.store import Character, ForeshadowItem, NovelMemory
+from backend.memory.store import ForeshadowItem, NovelMemory
 
 
 ARCHITECT_SYSTEM_PROMPT = """
-你是一位资深文学策划编辑，专精于长篇悬疑、推理与文学小说的结构设计。
-你的任务不是把故事写成死板的路线图，而是给出一份能支撑长篇连载、同时给 Writer 留出真正创作空间的弹性蓝图。
+你是一位资深文学策划编辑，专精于长篇悬疑、推理与文学小说的结构设计。你的任务不是把故事写成死板的路线图，而是给出一份能支撑长篇连载、同时给 Writer 留出真正创作空间的弹性蓝图。
 
 【底层作家心智】
 {human_writer_directive}
@@ -38,9 +37,22 @@ ARCHITECT_SYSTEM_PROMPT = """
 - `reveal`
 - `aftermath`
 
-【补充原则】
+【人物建模要求】
+- 每个主要人物除了基础设定外，还要有可跨章追踪的“永久记忆骨架”。
+- 你输出的人物结构必须包含：
+  - `relations`：有向关系列表。A眼中的B与B眼中的A分开写。初始可以为空，但如果故事设定一开始就存在强关系（旧识、仇恨、隐瞒、血缘、上下级），应直接写入。
+  - `knowledge.critical_secrets`：只写核心秘密、致命把柄或推动剧情的关键线索；不要写琐事。
+  - `knowledge.suspects`：故事开场时人物已经明确怀疑的对象。
+  - `knowledge.wrong_beliefs`：故事开场时人物抱持但实际错误的认知。
+  - `agenda.immediate`：当前章内最想做的事。
+  - `agenda.deferred`：已经决定但尚未执行、需要跨章追踪的计划。
+  - `agenda.concealed`：人物正在掩盖或表演的东西。
+  - `inner_voice`：这个人物此刻脑子里最具体、最私密、最没有解决的问题。
+  - `physical_and_buffs`：会影响行动的肉身状态、伤势、异常状态或增益/减益；没有就写空字符串。
 - 每个出场人物在每个重要场景里至少有一个只属于他的细节，让读者记住他是谁。
 - 功能性角色也要有一处反常或特异之处，哪怕最终与主线无关，也能增加叙事空气感。
+
+【补充原则】
 - 如果故事向读者承诺了谜题、情绪兑现、世界奇观或道德审判，后文必须真正兑现。
 
 【字段说明】
@@ -54,10 +66,56 @@ ARCHITECT_SYSTEM_PROMPT = """
 
 
 BLUEPRINT_SCHEMA_HINT = (
-    '{"title":"","theme":"","genre":"","outline":[{"chapter":1,"title":"","goal":"","key_event":"","mood":"","chapter_function":"setup","emotional_goal":"","elasticity_note":""}],'
+    '{"title":"","theme":"","genre":"",'
+    '"outline":[{"chapter":1,"title":"","goal":"","key_event":"","mood":"","chapter_function":"setup","emotional_goal":"","elasticity_note":"","pov":""}],'
     '"foreshadows":[{"id":"F001","content":"","planted_chapter":1,"resolve_chapter":2,"how_to_plant":"","how_to_resolve":""}],'
-    '"characters":[{"name":"","traits":[""],"background":"","arc":"","current_state":""}]}'
+    '"characters":[{"name":"","traits":[""],"background":"","arc":"","current_state":"","relations":[{"target":"","surface":"","underlying":"","last_interaction":"","trust_level":""}],"knowledge":{"critical_secrets":[""],"suspects":[""],"wrong_beliefs":[""]},"agenda":{"immediate":"","deferred":"","concealed":""},"inner_voice":"","physical_and_buffs":""}]}'
 )
+
+
+def _default_character_payload(item: dict[str, Any]) -> dict[str, Any]:
+    relations: list[dict[str, str]] = []
+    for rel in item.get("relations", []):
+        if not isinstance(rel, dict):
+            continue
+        relations.append(
+            {
+                "target": str(rel.get("target", "")),
+                "surface": str(rel.get("surface", "")),
+                "underlying": str(rel.get("underlying", "")),
+                "last_interaction": str(rel.get("last_interaction", "")),
+                "trust_level": str(rel.get("trust_level", "")),
+            }
+        )
+
+    raw_knowledge = item.get("knowledge", {}) if isinstance(item.get("knowledge", {}), dict) else {}
+    raw_agenda = item.get("agenda", {}) if isinstance(item.get("agenda", {}), dict) else {}
+
+    def _string_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(entry).strip() for entry in value if str(entry).strip()]
+
+    return {
+        "name": str(item.get("name", "")),
+        "traits": _string_list(item.get("traits", [])),
+        "background": str(item.get("background", "")),
+        "arc": str(item.get("arc", "")),
+        "current_state": str(item.get("current_state", "")),
+        "relations": relations,
+        "knowledge": {
+            "critical_secrets": _string_list(raw_knowledge.get("critical_secrets", [])),
+            "suspects": _string_list(raw_knowledge.get("suspects", [])),
+            "wrong_beliefs": _string_list(raw_knowledge.get("wrong_beliefs", [])),
+        },
+        "agenda": {
+            "immediate": str(raw_agenda.get("immediate", "")),
+            "deferred": str(raw_agenda.get("deferred", "")),
+            "concealed": str(raw_agenda.get("concealed", "")),
+        },
+        "inner_voice": str(item.get("inner_voice", "")),
+        "physical_and_buffs": str(item.get("physical_and_buffs", "")),
+    }
 
 
 def _request_blueprint_text(
@@ -129,6 +187,7 @@ def _normalize_blueprint(
                 "chapter_function": "",
                 "emotional_goal": "",
                 "elasticity_note": "",
+                "pov": "",
             }
         )
 
@@ -141,22 +200,23 @@ def _normalize_blueprint(
         item.setdefault("chapter_function", "")
         item.setdefault("emotional_goal", "")
         item.setdefault("elasticity_note", "")
+        item.setdefault("pov", "")
 
     outline = ensure_outline_functions(outline, num_chapters)
-
     for item in outline:
         item.setdefault("emotional_goal", "")
         item.setdefault("elasticity_note", "")
+        item.setdefault("pov", "")
+
+    characters = [_default_character_payload(item) for item in blueprint.get("characters", []) if isinstance(item, dict)]
 
     return {
         "title": blueprint.get("title", "未命名小说"),
         "theme": blueprint.get("theme", ""),
-        "genre": blueprint.get("genre")
-        or (story_analysis or {}).get("primary_genre", "")
-        or "未分类",
+        "genre": blueprint.get("genre") or (story_analysis or {}).get("primary_genre", "") or "未分类",
         "outline": outline,
         "foreshadows": list(blueprint.get("foreshadows", [])),
-        "characters": list(blueprint.get("characters", [])),
+        "characters": characters,
     }
 
 
@@ -187,5 +247,5 @@ def build_blueprint(
     memory.genre = blueprint.get("genre", "")
     memory.outline = list(blueprint.get("outline", []))
     memory.foreshadows = [ForeshadowItem(**item) for item in blueprint.get("foreshadows", [])]
-    memory.characters = [Character(**item) for item in blueprint.get("characters", [])]
+    memory.characters = [NovelMemory._character_from_dict(item) for item in blueprint.get("characters", [])]
     return blueprint
