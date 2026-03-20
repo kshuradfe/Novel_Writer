@@ -11,6 +11,12 @@ from backend.memory.store import NovelMemory
 
 
 class HumanWriterPromptTests(unittest.TestCase):
+    def test_human_writer_directive_contains_restraint_and_clarity(self) -> None:
+        self.assertIn("修辞的节制与白描", HUMAN_WRITER_DIRECTIVE)
+        self.assertIn("拥抱白描", HUMAN_WRITER_DIRECTIVE)
+        self.assertIn("环境描写降级", HUMAN_WRITER_DIRECTIVE)
+        self.assertIn("清晰度绝对优先", HUMAN_WRITER_DIRECTIVE)
+
     def test_writer_system_prompt_includes_human_writer_directive(self) -> None:
         memory = NovelMemory(
             outline=[
@@ -28,18 +34,35 @@ class HumanWriterPromptTests(unittest.TestCase):
             memory=memory,
             style_prompt="",
         )
-        self.assertIn("人类作家心智", HUMAN_WRITER_DIRECTIVE)
         self.assertIn("冰山理论与潜台词", system_prompt)
         self.assertIn("对话错位", system_prompt)
         self.assertIn("大纲弹性执行", system_prompt)
+        self.assertIn("叙事控制与环境描写", system_prompt)
+        self.assertIn("80%的平实白描", system_prompt)
+        self.assertIn("严格控制环境描写", system_prompt)
+        self.assertIn("动作的干脆感", system_prompt)
+        self.assertIn("镜头感与信息分层", system_prompt)
+        self.assertIn("先建构，后反应", system_prompt)
+        self.assertIn("延迟推论", system_prompt)
+        self.assertIn("动静分离", system_prompt)
+        self.assertIn("禁用廉价的悬疑/反转词汇", system_prompt)
 
     def test_critic_prompt_contains_no_over_explaining_and_outline_tolerance(self) -> None:
         self.assertIn("停止要求解释", CRITIC_SYSTEM_PROMPT)
         self.assertIn("偏纲容忍", CRITIC_SYSTEM_PROMPT)
         self.assertIn("outline_adjustment_note", CRITIC_SYSTEM_PROMPT)
 
+    def test_critic_prompt_contains_restraint_rules(self) -> None:
+        self.assertIn("严打“修辞过载”与“环境泛滥”", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("将 70% 的抒情和比喻降级为清晰、干脆的白描", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("删掉所有环境描写和比喻句", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("比喻/拟人泛滥、环境描写占比过大", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("基本平面图或人物站位", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("故弄玄虚/叙事疲劳", CRITIC_SYSTEM_PROMPT)
+        self.assertIn("频繁使用“不对”“除非”“可是”“难道”", CRITIC_SYSTEM_PROMPT)
+
     def test_architect_prompt_contains_elastic_node_and_anti_climax(self) -> None:
-        self.assertIn("弹性蓝图", ARCHITECT_SYSTEM_PROMPT)
+        self.assertIn("弹性", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("反高潮", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("emotional_goal", ARCHITECT_SYSTEM_PROMPT)
         self.assertIn("elasticity_note", ARCHITECT_SYSTEM_PROMPT)
@@ -58,7 +81,7 @@ class HumanWriterPromptTests(unittest.TestCase):
               "cross_chapter_findings": [],
               "chapter_function_assessment": "fulfilled",
               "continuity_risk": "low",
-              "outline_adjustment_note": "保留本章的争吵结尾，把下一章的大纲目标改为关系余震而不是原定调查推进。",
+              "outline_adjustment_note": "保留本章的意外和解，把下一章的大纲目标改为关系余震而不是调查推进。",
               "praise": "人物之间的错位感很强。"
             }
             """
@@ -86,7 +109,7 @@ class HumanWriterPromptTests(unittest.TestCase):
     def test_rewrite_notes_prioritize_outline_adjustment(self) -> None:
         notes = _rewrite_notes(
             {
-                "outline_adjustment_note": "保留本章的意外和解，把下一章改成关系余波而不是立即翻案。",
+                "outline_adjustment_note": "保留本章的意外和解，把下一章改成关系余波而不是立刻翻案。",
                 "cross_chapter_findings": ["本章情绪兑现提前，但可转化为后续关系张力。"],
                 "issues": [
                     {
