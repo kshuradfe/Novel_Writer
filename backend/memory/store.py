@@ -108,7 +108,6 @@ class NovelMemory:
     story_analysis: dict[str, Any] | None = None
     craft_research: dict[str, Any] | None = None
     unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
-    unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
     def add_chapter(self, chapter_summary: ChapterSummary) -> None:
         self.chapters = [item for item in self.chapters if item.chapter_num != chapter_summary.chapter_num]
@@ -304,7 +303,9 @@ class NovelMemory:
             "chapters": [asdict(item) for item in self.chapters],
             "story_analysis": self.story_analysis,
             "craft_research": self.craft_research,
-            "unresolved_warnings": self.unresolved_warnings,
+            "unresolved_warnings": {
+                str(chapter_num): issues for chapter_num, issues in self.unresolved_warnings.items()
+            },
         }
 
     @classmethod
