@@ -30,38 +30,41 @@ class _FakeClient:
 
 
 class OutlineAdjustmentTests(unittest.TestCase):
-    def test_apply_outline_adjustment_updates_future_outline_and_persists_blueprint(self) -> None:
+    def test_apply_outline_adjustment_updates_future_outline_and_preserves_pov(self) -> None:
         memory = NovelMemory(
-            title="测试小说",
-            theme="误解与余波",
-            genre="悬疑",
+            title="Test Novel",
+            theme="Misreadings and aftermath",
+            genre="Suspense",
             outline=[
                 {
                     "chapter": 1,
-                    "title": "第一章",
-                    "goal": "建立误会",
-                    "key_event": "二人争执",
-                    "mood": "克制",
+                    "title": "Chapter One",
+                    "goal": "Build the misunderstanding",
+                    "key_event": "The two argue",
+                    "mood": "restrained",
+                    "pov": "Lin Zhou",
                     "chapter_function": "setup",
                     "emotional_goal": "",
                     "elasticity_note": "",
                 },
                 {
                     "chapter": 2,
-                    "title": "第二章",
-                    "goal": "推进调查",
-                    "key_event": "找到证据",
-                    "mood": "紧绷",
+                    "title": "Chapter Two",
+                    "goal": "Push the investigation",
+                    "key_event": "Find evidence",
+                    "mood": "tense",
+                    "pov": "Tang Yu",
                     "chapter_function": "investigation",
                     "emotional_goal": "",
                     "elasticity_note": "",
                 },
                 {
                     "chapter": 3,
-                    "title": "第三章",
-                    "goal": "揭露真相",
-                    "key_event": "当面对质",
-                    "mood": "压迫",
+                    "title": "Chapter Three",
+                    "goal": "Reveal the truth",
+                    "key_event": "Face-to-face confrontation",
+                    "mood": "oppressive",
+                    "pov": "Lin Zhou",
                     "chapter_function": "reveal",
                     "emotional_goal": "",
                     "elasticity_note": "",
@@ -74,23 +77,25 @@ class OutlineAdjustmentTests(unittest.TestCase):
                 "updated_outline": [
                     {
                         "chapter": 2,
-                        "title": "第二章",
-                        "goal": "承接争执后的关系余波",
-                        "key_event": "两人都没有立刻提起昨晚那场争执",
-                        "mood": "低压",
+                        "title": "Chapter Two",
+                        "goal": "Carry the emotional aftershock of the argument",
+                        "key_event": "Neither of them brings up the previous night directly",
+                        "mood": "low-pressure",
+                        "pov": "Tang Yu",
                         "chapter_function": "emotional_payoff",
-                        "emotional_goal": "让裂缝变成表面平静下的刺",
-                        "elasticity_note": "允许调查推进变慢，先写关系余震。",
+                        "emotional_goal": "Turn the crack between them into a buried sting",
+                        "elasticity_note": "Allow the investigation to slow down while the relationship fallout settles.",
                     },
                     {
                         "chapter": 3,
-                        "title": "第三章",
-                        "goal": "在关系余震中重新推进调查",
-                        "key_event": "旧证据因两人关系变化而显出新意义",
-                        "mood": "紧绷",
+                        "title": "Chapter Three",
+                        "goal": "Restart the investigation from inside the relationship aftershock",
+                        "key_event": "Old evidence gains new meaning because the relationship has shifted",
+                        "mood": "tense",
+                        "pov": "Lin Zhou",
                         "chapter_function": "investigation",
-                        "emotional_goal": "让怀疑和在意并存",
-                        "elasticity_note": "调查推进以关系张力为前提。",
+                        "emotional_goal": "Let suspicion and concern coexist",
+                        "elasticity_note": "Push the investigation only after the emotional tension has landed.",
                     },
                 ]
             },
@@ -101,7 +106,7 @@ class OutlineAdjustmentTests(unittest.TestCase):
 
         with tempfile.TemporaryDirectory() as tempdir:
             manager = TaskManager(output_root=Path(tempdir))
-            task_id = manager.create_task("测试", 3, "")
+            task_id = manager.create_task("test premise", 3, "")
             manager.persist_memory(task_id, memory)
             manager.save_blueprint(
                 task_id,
@@ -121,19 +126,23 @@ class OutlineAdjustmentTests(unittest.TestCase):
                 task_id=task_id,
                 memory=memory,
                 current_chapter=1,
-                review={"outline_adjustment_note": "保留争执后的低压关系余波，并顺势调整后续调查重心。"},
-                chapter_text="他们吵完之后，谁都没有再提那句话。",
-                chapter_summary="两人的争执没有解决，反而把后续调查的情绪底色改成了压抑和回避。",
+                review={"outline_adjustment_note": "Keep the emotional aftershock and retune the next chapters around it."},
+                chapter_text="After the argument, neither of them says what matters.",
+                chapter_summary="The fallout of the argument changes the emotional tone of the next move.",
             )
 
-            self.assertEqual(memory.outline[1]["goal"], "承接争执后的关系余波")
+            self.assertEqual(memory.outline[1]["goal"], "Carry the emotional aftershock of the argument")
             self.assertEqual(memory.outline[1]["chapter_function"], "emotional_payoff")
-            self.assertEqual(memory.outline[2]["goal"], "在关系余震中重新推进调查")
+            self.assertEqual(memory.outline[1]["pov"], "Tang Yu")
+            self.assertEqual(memory.outline[2]["pov"], "Lin Zhou")
 
             blueprint_path = Path(tempdir) / task_id / "blueprint.json"
             blueprint = json.loads(blueprint_path.read_text(encoding="utf-8"))
-            self.assertEqual(blueprint["outline"][1]["goal"], "承接争执后的关系余波")
-            self.assertEqual(blueprint["outline"][2]["elasticity_note"], "调查推进以关系张力为前提。")
+            self.assertEqual(blueprint["outline"][1]["pov"], "Tang Yu")
+            self.assertEqual(
+                blueprint["outline"][2]["elasticity_note"],
+                "Push the investigation only after the emotional tension has landed.",
+            )
 
 
 if __name__ == "__main__":

@@ -29,6 +29,7 @@ OUTLINE_ADJUSTER_SYSTEM_PROMPT = """
       "goal": "",
       "key_event": "",
       "mood": "",
+      "pov": "",
       "chapter_function": "setup | escalation | investigation | reversal | emotional_payoff | reveal | aftermath",
       "emotional_goal": "",
       "elasticity_note": ""
@@ -47,6 +48,7 @@ OUTLINE_ADJUSTER_SCHEMA_HINT = """
       "goal": "",
       "key_event": "",
       "mood": "",
+      "pov": "",
       "chapter_function": "setup",
       "emotional_goal": "",
       "elasticity_note": ""
@@ -153,6 +155,7 @@ def adjust_future_outline(
             "goal",
             "key_event",
             "mood",
+            "pov",
             "chapter_function",
             "emotional_goal",
             "elasticity_note",

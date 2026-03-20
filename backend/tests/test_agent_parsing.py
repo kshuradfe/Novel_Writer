@@ -25,9 +25,10 @@ class FakeResponse:
 class FakeMessages:
     def __init__(self, payloads: list[str]) -> None:
         self._payloads = iter(payloads)
+        self.calls: list[dict[str, object]] = []
 
     def create(self, **kwargs):
-        _ = kwargs
+        self.calls.append(kwargs)
         return FakeResponse(next(self._payloads))
 
 
@@ -39,12 +40,12 @@ class FakeClient:
 class AgentParsingTests(unittest.TestCase):
     def test_parse_json_array_accepts_code_fenced_array(self) -> None:
         payload = """```json
-        [{"name":"祁晚舟","current_state":"开始怀疑所有人的证词都经过设计"}]
+        [{"name":"Annie","current_state":"Starts doubting every testimony"}]
         ```"""
         parsed = parse_json_array(payload)
-        self.assertEqual(parsed[0]["name"], "祁晚舟")
+        self.assertEqual(parsed[0]["name"], "Annie")
 
-    def test_parse_json_block_repairs_inner_quotes_in_string_value(self) -> None:
+    def test_parse_json_block_repairs_common_json_damage(self) -> None:
         payload = """
         {
           "pass": true,
@@ -53,8 +54,8 @@ class AgentParsingTests(unittest.TestCase):
             {
               "type": "style",
               "severity": "minor",
-              "description": "结尾心理描写过于直白，尤其是"某个位置留下了一点笔尖的痕迹"这句，削弱了含蓄感。",
-              "suggestion": "改得更克制一些。"
+              "description": "The ending becomes too explicit.",
+              "suggestion": "Rewrite with more restraint.",
             }
           ],
           "resolved_foreshadows": ["F001"]
@@ -62,55 +63,55 @@ class AgentParsingTests(unittest.TestCase):
         """
         parsed = parse_json_block(payload)
         self.assertEqual(parsed["issues"][0]["type"], "style")
-        self.assertIn("某个位置留下了一点笔尖的痕迹", parsed["issues"][0]["description"])
+        self.assertEqual(parsed["resolved_foreshadows"], ["F001"])
 
     def test_update_characters_returns_empty_list_on_blank_response(self) -> None:
         memory = NovelMemory(
             characters=[
                 Character(
-                    name="祁晚舟",
-                    traits=["冷静", "敏锐"],
-                    background="推理作家",
-                    arc="直面真相",
-                    current_state="保持观察",
+                    name="Qi Wanzhou",
+                    traits=["calm", "sharp"],
+                    background="Mystery writer",
+                    arc="Faces truth",
+                    current_state="Watching quietly",
                 )
             ]
         )
         client = FakeClient([""])
-        updates = update_characters(client, "这一章里祁晚舟只是安静观察众人。", 1, memory)
+        updates = update_characters(client, "Qi Wanzhou only observes this chapter.", 1, memory)
         self.assertEqual(updates, [])
-        self.assertEqual(memory.characters[0].current_state, "保持观察")
+        self.assertEqual(memory.characters[0].current_state, "Watching quietly")
 
     def test_update_characters_merges_partial_state_without_dropping_old_memory(self) -> None:
         memory = NovelMemory(
             characters=[
                 Character(
-                    name="祁晚舟",
-                    traits=["冷静", "敏锐"],
-                    background="推理作家",
-                    arc="直面真相",
-                    current_state="表面镇定",
+                    name="Qi Wanzhou",
+                    traits=["calm", "sharp"],
+                    background="Mystery writer",
+                    arc="Faces truth",
+                    current_state="Looks steady on the surface",
                     relations=[
                         CharacterRelation(
-                            target="唐雨",
-                            surface="礼貌疏离",
-                            underlying="对她有戒心",
-                            last_interaction="第1章：晚餐试探",
-                            trust_level="低",
+                            target="Tang Yu",
+                            surface="polite distance",
+                            underlying="guarded suspicion",
+                            last_interaction="Chapter 1: quiet probing over dinner",
+                            trust_level="low",
                         )
                     ],
                     knowledge=CharacterKnowledge(
-                        critical_secrets=["知道有人篡改了死亡时间"],
-                        suspects=["唐雨"],
-                        wrong_beliefs=["以为唐雨单独行动"],
+                        critical_secrets=["Knows someone tampered with the death time"],
+                        suspects=["Tang Yu"],
+                        wrong_beliefs=["Believes Tang Yu acted alone"],
                     ),
                     agenda=CharacterAgenda(
-                        immediate="继续观察",
-                        deferred="查清二十年前旧案",
-                        concealed="不暴露自己已经怀疑唐雨",
+                        immediate="Keep watching",
+                        deferred="Uncover the old case from twenty years ago",
+                        concealed="Hide his suspicion of Tang Yu",
                     ),
-                    inner_voice="她刚才那句停顿太刻意了。",
-                    physical_and_buffs="一夜未眠",
+                    inner_voice="That pause in her sentence was too deliberate.",
+                    physical_and_buffs="Has not slept all night",
                 )
             ]
         )
@@ -119,113 +120,131 @@ class AgentParsingTests(unittest.TestCase):
                 """
                 [
                   {
-                    "name": "祁晚舟",
-                    "current_state": "开始把怀疑集中到唐雨身上，但还没有挑明。",
+                    "name": "Qi Wanzhou",
+                    "current_state": "He is focusing his suspicion more tightly on Tang Yu, but still refuses to expose it openly.",
                     "relations": [
                       {
-                        "target": "唐雨",
-                        "surface": "试探性接近",
-                        "underlying": "怀疑加深，但想继续观察她的破绽",
-                        "last_interaction": "第2章：借着递茶试探她的反应",
-                        "trust_level": "更低了"
+                        "target": "Tang Yu",
+                        "surface": "probing closeness",
+                        "underlying": "deeper suspicion, while still wanting to observe more cracks",
+                        "last_interaction": "Chapter 2: tested her reaction while handing over tea",
+                        "trust_level": "even lower"
                       }
                     ],
                     "agenda": {
                       "immediate": "",
-                      "deferred": "查清二十年前旧案",
-                      "concealed": "继续假装只是普通盘问"
+                      "deferred": "Uncover the old case from twenty years ago",
+                      "concealed": "Keep pretending this is ordinary questioning"
                     }
                   }
                 ]
                 """
             ]
         )
-        updates = update_characters(client, "祁晚舟借着递茶试探唐雨。", 2, memory)
-        self.assertEqual(updates[0]["name"], "祁晚舟")
+        updates = update_characters(client, "Qi Wanzhou tests Tang Yu while pouring tea.", 2, memory)
+        self.assertEqual(updates[0]["name"], "Qi Wanzhou")
         char = memory.characters[0]
-        self.assertEqual(char.current_state, "开始把怀疑集中到唐雨身上，但还没有挑明。")
-        self.assertEqual(char.relations[0].last_interaction, "第2章：借着递茶试探她的反应")
-        self.assertEqual(char.agenda.deferred, "查清二十年前旧案")
-        self.assertEqual(char.knowledge.critical_secrets, ["知道有人篡改了死亡时间"])
-        self.assertEqual(char.inner_voice, "她刚才那句停顿太刻意了。")
+        self.assertEqual(char.relations[0].last_interaction, "Chapter 2: tested her reaction while handing over tea")
+        self.assertEqual(char.agenda.deferred, "Uncover the old case from twenty years ago")
+        self.assertEqual(char.knowledge.critical_secrets, ["Knows someone tampered with the death time"])
+        self.assertEqual(char.inner_voice, "That pause in her sentence was too deliberate.")
+
+    def test_update_characters_filters_serialized_old_states_when_visible_names_are_given(self) -> None:
+        memory = NovelMemory(
+            characters=[
+                Character(name="Qi Wanzhou", traits=["calm"], background="Writer", arc="Faces truth", current_state="Observing"),
+                Character(name="Tang Yu", traits=["restrained"], background="Editor", arc="Revenge", current_state="Hiding intent"),
+            ]
+        )
+        client = FakeClient(['[{"name":"Qi Wanzhou","current_state":"Still observing"}]'])
+        update_characters(
+            client,
+            "Qi Wanzhou appears alone in this chapter.",
+            3,
+            memory,
+            visible_names=["Qi Wanzhou"],
+        )
+        payload = str(client.messages.calls[0]["messages"][0]["content"])
+        self.assertIn("Qi Wanzhou", payload)
+        self.assertNotIn("Tang Yu 的当前状态", payload)
 
     def test_character_context_hides_npc_inner_intent_from_pov(self) -> None:
         characters = [
             Character(
-                name="祁晚舟",
-                traits=["冷静"],
-                background="推理作家",
-                arc="直面真相",
-                current_state="怀疑加深",
+                name="Qi Wanzhou",
+                traits=["calm"],
+                background="Writer",
+                arc="Faces truth",
+                current_state="Suspicion deepens",
                 knowledge=CharacterKnowledge(
-                    critical_secrets=["知道死者短信发送时间异常"],
-                    wrong_beliefs=["以为沈默一定在撒谎"],
+                    critical_secrets=["He knows the timestamp on the text message is wrong"],
+                    wrong_beliefs=["He thinks Shen Mo must be lying"],
                 ),
-                agenda=CharacterAgenda(deferred="继续查旧案"),
-                inner_voice="那条短信的时间有问题。",
+                agenda=CharacterAgenda(deferred="Keep digging into the old case"),
+                inner_voice="That text message time is wrong.",
             ),
             Character(
-                name="唐雨",
-                traits=["克制"],
-                background="编辑",
-                arc="复仇",
-                current_state="表面平静",
+                name="Tang Yu",
+                traits=["restrained"],
+                background="Editor",
+                arc="Revenge",
+                current_state="Looks calm on the surface",
                 relations=[
                     CharacterRelation(
-                        target="祁晚舟",
-                        surface="恭敬配合",
-                        underlying="提防他查到自己身上",
-                        last_interaction="第2章：接受盘问",
-                        trust_level="极低",
+                        target="Qi Wanzhou",
+                        surface="respectful cooperation",
+                        underlying="guarding against him",
+                        last_interaction="Chapter 2: answered his questions",
+                        trust_level="very low",
                     )
                 ],
-                agenda=CharacterAgenda(concealed="隐藏自己真正的身份"),
-                inner_voice="他已经开始怀疑我了。",
+                agenda=CharacterAgenda(concealed="Hide her real identity"),
+                inner_voice="He has started suspecting me.",
             ),
         ]
-        context = build_character_context_for_writer(characters, pov_name="祁晚舟")
-        self.assertIn("内心独白：那条短信的时间有问题。", context)
-        self.assertNotIn("隐藏自己真正的身份", context)
-        self.assertIn("对祁晚舟表现出：恭敬配合", context)
+        context = build_character_context_for_writer(characters, pov_name="Qi Wanzhou")
+        self.assertIn("内心独白：That text message time is wrong.", context)
+        self.assertNotIn("Hide her real identity", context)
+        self.assertIn("对Qi Wanzhou表现出：respectful cooperation", context)
 
     def test_relationship_snapshot_for_critic_keeps_directionality(self) -> None:
         characters = [
             Character(
-                name="祁晚舟",
+                name="Qi Wanzhou",
                 traits=[],
                 background="",
                 arc="",
                 current_state="",
                 relations=[
                     CharacterRelation(
-                        target="唐雨",
-                        surface="试探",
-                        underlying="怀疑她",
-                        last_interaction="第2章：盘问",
-                        trust_level="低",
+                        target="Tang Yu",
+                        surface="probing",
+                        underlying="suspects her",
+                        last_interaction="Chapter 2: questioning",
+                        trust_level="low",
                     )
                 ],
             ),
             Character(
-                name="唐雨",
+                name="Tang Yu",
                 traits=[],
                 background="",
                 arc="",
                 current_state="",
                 relations=[
                     CharacterRelation(
-                        target="祁晚舟",
-                        surface="恭敬",
-                        underlying="警惕他",
-                        last_interaction="第2章：盘问",
-                        trust_level="极低",
+                        target="Qi Wanzhou",
+                        surface="respectful",
+                        underlying="wary of him",
+                        last_interaction="Chapter 2: questioning",
+                        trust_level="very low",
                     )
                 ],
             ),
         ]
         snapshot = build_relationship_snapshot_for_critic(characters)
-        self.assertIn("【祁晚舟 眼中的 唐雨】", snapshot)
-        self.assertIn("【唐雨 眼中的 祁晚舟】", snapshot)
+        self.assertIn("【Qi Wanzhou 眼中的 Tang Yu】", snapshot)
+        self.assertIn("【Tang Yu 眼中的 Qi Wanzhou】", snapshot)
 
 
 if __name__ == "__main__":

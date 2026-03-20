@@ -131,14 +131,23 @@ def build_writer_prompts(
     continuity_brief: str = "",
     previous_chapter_tail: str = "",
     relevant_context: str = "",
+    previous_draft: str = "",
 ) -> tuple[str, str]:
     outline = memory.get_outline_for_chapter(chapter_num) or {}
     genre = memory.genre or (memory.story_analysis or {}).get("primary_genre", "未明确")
     pov_name = str(outline.get("pov", "")).strip()
-    writer_context = build_character_context_for_writer(
+    character_context = build_character_context_for_writer(
         characters=memory.characters,
         pov_name=pov_name,
         visible_names=None,
+    )
+    writer_context = "\n\n".join(
+        section
+        for section in (
+            memory.to_macro_context(),
+            "Character context:\n" + character_context,
+        )
+        if section.strip()
     )
 
     system = WRITER_SYSTEM_PROMPT_BASE.format(
@@ -152,6 +161,13 @@ def build_writer_prompts(
 
     if anti_ai_section or rewrite_notes:
         system += "\n\n【本次重写的针对性修改要求】"
+
+    if rewrite_notes and previous_draft:
+        system += (
+            "\n\n【修改模式】你现在是在修改一篇已有的稿子，不是从零创作。"
+            "请外科手术式地解决下列问题，保留原稿中已经成立的场景、段落和节奏。\n\n"
+            f"【上一稿原文】\n{previous_draft.strip()}"
+        )
 
     if anti_ai_section:
         system += f"\n{anti_ai_section.strip()}"
@@ -192,6 +208,7 @@ def write_chapter(
     continuity_brief: str = "",
     previous_chapter_tail: str = "",
     relevant_context: str = "",
+    previous_draft: str = "",
 ) -> str:
     system_prompt, user_prompt = build_writer_prompts(
         chapter_num=chapter_num,
@@ -202,6 +219,7 @@ def write_chapter(
         continuity_brief=continuity_brief,
         previous_chapter_tail=previous_chapter_tail,
         relevant_context=relevant_context,
+        previous_draft=previous_draft,
     )
 
     chunks: list[str] = []

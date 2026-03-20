@@ -215,7 +215,7 @@ def _apply_outline_adjustment(
             "theme": memory.theme,
             "genre": memory.genre,
             "outline": memory.outline,
-            "foreshadows": [item.__dict__ for item in memory.foreshadows],
+            "foreshadows": [asdict(item) for item in memory.foreshadows],
             "characters": [asdict(item) for item in memory.characters],
         },
     )
@@ -336,7 +336,10 @@ def generate_novel(
         for chapter_num in range(start_chapter, total_chapters + 1):
             rewrite_notes = ""
             anti_ai_section = ""
+            previous_draft = ""
             for attempt in range(config.MAX_CRITIC_RETRIES + 1):
+                outline = memory.get_outline_for_chapter(chapter_num) or {}
+                pov_name = str(outline.get("pov", "")).strip()
                 previous_tail = ""
                 if chapter_num > 1:
                     try:
@@ -388,6 +391,7 @@ def generate_novel(
                     continuity_brief=continuity_text,
                     previous_chapter_tail=previous_tail,
                     relevant_context=relevant_context_text,
+                    previous_draft=previous_draft if attempt > 0 else "",
                 )
 
                 task_manager.emit(task_id, "critic_start", {"chapter": chapter_num})
@@ -403,10 +407,24 @@ def generate_novel(
                 task_manager.emit(task_id, "critic_done", {"review": review, "chapter": chapter_num})
 
                 if review.get("pass") or attempt == config.MAX_CRITIC_RETRIES:
+                    forced = not review.get("pass") and attempt == config.MAX_CRITIC_RETRIES
+                    major_issues = [
+                        issue
+                        for issue in review.get("issues", [])
+                        if str(issue.get("severity", "")).lower() == "major"
+                    ]
+                    if forced and major_issues:
+                        memory.add_unresolved_warning(chapter_num, major_issues)
                     for fid in review.get("resolved_foreshadows", []):
                         memory.mark_foreshadow_resolved(fid, f"第{chapter_num}章")
 
-                    character_updates = update_characters(client, chapter_text, chapter_num, memory)
+                    character_updates = update_characters(
+                        client,
+                        chapter_text,
+                        chapter_num,
+                        memory,
+                        pov_name=pov_name,
+                    )
                     outline = memory.get_outline_for_chapter(chapter_num) or {}
                     chapter_title = outline.get("title", f"第{chapter_num}章")
                     summary = summarize_chapter(client, chapter_text, chapter_num, chapter_title)
@@ -446,6 +464,7 @@ def generate_novel(
 
                 rewrite_notes = _rewrite_notes(review)
                 anti_ai_section = _anti_ai_rewrite_section(review)
+                previous_draft = chapter_text
                 task_manager.emit(
                     task_id,
                     "rewriting",

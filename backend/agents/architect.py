@@ -6,7 +6,7 @@ from backend import config
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.story_structure import ensure_outline_functions
-from backend.memory.store import ForeshadowItem, NovelMemory
+from backend.memory.store import NovelMemory
 
 
 ARCHITECT_SYSTEM_PROMPT = """
@@ -246,6 +246,6 @@ def build_blueprint(
     memory.theme = blueprint.get("theme", "")
     memory.genre = blueprint.get("genre", "")
     memory.outline = list(blueprint.get("outline", []))
-    memory.foreshadows = [ForeshadowItem(**item) for item in blueprint.get("foreshadows", [])]
+    memory.foreshadows = [NovelMemory._foreshadow_from_dict(item) for item in blueprint.get("foreshadows", [])]
     memory.characters = [NovelMemory._character_from_dict(item) for item in blueprint.get("characters", [])]
     return blueprint

@@ -223,13 +223,26 @@ def update_characters(
     chapter_text: str,
     chapter_num: int,
     memory: NovelMemory,
+    pov_name: str = "",
+    visible_names: list[str] | None = None,
 ) -> list[dict[str, Any]]:
     if not memory.characters:
         return []
 
+    if visible_names is not None:
+        visible = {name for name in visible_names if str(name).strip()}
+        characters_to_update = [char for char in memory.characters if char.name in visible]
+    elif pov_name:
+        characters_to_update = memory.characters
+    else:
+        characters_to_update = memory.characters
+
+    if not characters_to_update:
+        return []
+
     old_states_block = "\n\n".join(
         f"=== {char.name} 的当前状态 ===\n{_serialize_character_for_prompt(char)}"
-        for char in memory.characters
+        for char in characters_to_update
     )
 
     response = client.messages.create(

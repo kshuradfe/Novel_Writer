@@ -220,7 +220,7 @@ def critique_chapter(
                     [
                         "故事定位分析：\n" + format_story_analysis_brief(memory.story_analysis),
                         "外部写作研究：\n" + format_craft_research_brief(memory.craft_research),
-                        "人物档案与近期上下文：\n" + memory.to_writer_context(),
+                        "宏观叙事上下文：\n" + memory.to_macro_context(),
                         "当前人物关系网络（有向）：\n" + relationship_snapshot,
                         "上一章结束状态：\n"
                         + (previous.ending_state if previous and previous.ending_state else "无上一章结束状态。"),

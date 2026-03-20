@@ -215,6 +215,7 @@ class TaskManager:
                 if not state_path.exists():
                     raise KeyError(task_id)
                 snapshot = json.loads(state_path.read_text(encoding="utf-8"))
+                snapshot.setdefault("streaming_text", "")
                 self.tasks[task_id] = TaskRecord(task_id=task_id, task_dir=task_dir, snapshot=snapshot)
             return self.tasks[task_id]
 
@@ -245,7 +246,8 @@ class TaskManager:
             record.recent_events.append(copy.deepcopy(event))
             for listener in list(record.listeners):
                 listener.put(copy.deepcopy(event))
-            self._write_snapshot(record)
+            if event_type != "writing_token":
+                self._write_snapshot(record)
 
     def update_snapshot(self, task_id: str, **fields: Any) -> None:
         record = self.get_record(task_id)
@@ -445,7 +447,8 @@ class TaskManager:
 
     def _write_snapshot(self, record: TaskRecord) -> None:
         target = record.task_dir / "state.json"
-        target.write_text(json.dumps(record.snapshot, ensure_ascii=False, indent=2), encoding="utf-8")
+        snapshot_to_write = {key: value for key, value in record.snapshot.items() if key != "streaming_text"}
+        target.write_text(json.dumps(snapshot_to_write, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def consume_queue(queue: Queue, timeout: float = 0.5) -> dict[str, Any] | None:

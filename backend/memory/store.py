@@ -107,6 +107,8 @@ class NovelMemory:
     chapters: list[ChapterSummary] = field(default_factory=list)
     story_analysis: dict[str, Any] | None = None
     craft_research: dict[str, Any] | None = None
+    unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
+    unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
     def add_chapter(self, chapter_summary: ChapterSummary) -> None:
         self.chapters = [item for item in self.chapters if item.chapter_num != chapter_summary.chapter_num]
@@ -130,7 +132,7 @@ class NovelMemory:
                 item.resolve_note = note
                 return
 
-    def get_recent_context(self, n: int | None = None) -> str:
+    def get_recent_context(self, n: int | None = None, max_chars: int = 1200) -> str:
         limit = n or config.RECENT_CONTEXT_CHAPTERS
         recent = self.chapters[-limit:]
         if not recent:
@@ -161,7 +163,21 @@ class NovelMemory:
             if chapter.mood:
                 lines.append(f"基调：{chapter.mood}")
             blocks.append("\n".join(lines))
-        return "\n\n".join(blocks)
+        result = "\n\n".join(blocks)
+        if len(result) <= max_chars:
+            return result
+
+        latest_block = blocks[-1] if blocks else ""
+        if len(latest_block) >= max_chars:
+            return latest_block[-max_chars:]
+
+        truncated = result[-max_chars:]
+        split_index = truncated.find("\n\n")
+        if split_index != -1:
+            candidate = truncated[split_index + 2 :]
+            if candidate.strip():
+                return candidate
+        return truncated
 
     def get_outline_for_chapter(self, chapter_num: int) -> dict[str, Any] | None:
         for item in self.outline:
@@ -188,65 +204,81 @@ class NovelMemory:
         previous = [item for item in self.chapters if item.chapter_num < chapter_num]
         return previous[-limit:]
 
-    def to_writer_context(self) -> str:
+    def to_macro_context(self) -> str:
         sections: list[str] = []
 
         if self.theme:
-            sections.append(f"全书主题：{self.theme}")
+            sections.append(f"Theme: {self.theme}")
         if self.genre:
-            sections.append(f"作品类型：{self.genre}")
+            sections.append(f"Genre: {self.genre}")
 
         if self.story_analysis:
             contract = _coerce_list(self.story_analysis.get("structural_promises"))
             focus = _coerce_list(self.story_analysis.get("craft_focus"))
             if contract:
-                sections.append("读者契约：" + "；".join(contract))
+                sections.append("Reader contract: " + "; ".join(contract))
             if focus:
-                sections.append("当前写作重点：" + "；".join(focus))
+                sections.append("Current craft focus: " + "; ".join(focus))
 
-        if self.characters:
-            character_lines: list[str] = []
-            for character in self.characters:
-                parts = [
-                    f"- {character.name}",
-                    f"特征：{'、'.join(character.traits)}" if character.traits else "",
-                    f"当前状态：{character.current_state}" if character.current_state else "",
-                    f"身体与特殊状态：{character.physical_and_buffs}" if character.physical_and_buffs else "",
-                    f"此刻想做：{character.agenda.immediate}" if character.agenda.immediate else "",
-                    f"未完成决定：{character.agenda.deferred}" if character.agenda.deferred else "",
-                    f"正在掩盖：{character.agenda.concealed}" if character.agenda.concealed else "",
-                ]
-                if character.knowledge.critical_secrets:
-                    parts.append("关键信息：" + "；".join(character.knowledge.critical_secrets))
-                if character.knowledge.suspects:
-                    parts.append("怀疑对象：" + "；".join(character.knowledge.suspects))
-                if character.knowledge.wrong_beliefs:
-                    parts.append("错误认知：" + "；".join(character.knowledge.wrong_beliefs))
-                character_lines.append(" | ".join(part for part in parts if part))
-            sections.append("人物状态：\n" + "\n".join(character_lines))
+        sections.append("Recent chapters:\n" + self.get_recent_context())
 
-        sections.append("近期剧情：\n" + self.get_recent_context())
-
-        previous = self.get_previous_chapter_summary(len(self.chapters) + 1)
+        previous = self.chapters[-1] if self.chapters else None
         if previous:
             if previous.ending_state:
-                sections.append("上一章结束状态：\n" + previous.ending_state)
+                sections.append("Previous chapter ending state:\n" + previous.ending_state)
             if previous.continuity_flags:
-                sections.append(_join_lines(previous.continuity_flags, "当前必须承接的连续性事实："))
+                sections.append(_join_lines(previous.continuity_flags, "Continuity facts that must carry forward:"))
             if previous.hanging_threads:
-                sections.append(_join_lines(previous.hanging_threads, "未兑现的悬挂问题："))
+                sections.append(_join_lines(previous.hanging_threads, "Unresolved hanging threads:"))
 
-        pending_resolutions = self.get_pending_foreshadows(len(self.chapters) + 1)
+        pending_resolutions = self.get_pending_foreshadows((previous.chapter_num + 1) if previous else 1)
         if pending_resolutions:
             sections.append(
-                "待回收伏笔：\n"
+                "Pending foreshadows to resolve:\n"
                 + "\n".join(
-                    f"- {item.id}: {item.content} | 预计在第{item.resolve_chapter}章回收"
+                    f"- {item.id}: {item.content} | expected around chapter {item.resolve_chapter}"
                     for item in pending_resolutions
                 )
             )
 
+        unresolved_lines: list[str] = []
+        for chapter_num in sorted(self.unresolved_warnings):
+            issues = self.unresolved_warnings.get(chapter_num, [])
+            for issue in issues:
+                description = str(issue.get("description", "")).strip()
+                suggestion = str(issue.get("suggestion", "")).strip()
+                if not description:
+                    continue
+                if suggestion:
+                    unresolved_lines.append(
+                        f"- Chapter {chapter_num} unresolved major issue: {description}; writing note: {suggestion}"
+                    )
+                else:
+                    unresolved_lines.append(f"- Chapter {chapter_num} unresolved major issue: {description}")
+        if unresolved_lines:
+            sections.append("Outstanding major issues carried forward:\n" + "\n".join(unresolved_lines))
+
         return "\n\n".join(section for section in sections if section.strip())
+
+    def to_writer_context(self) -> str:
+        return self.to_macro_context()
+
+    def add_unresolved_warning(self, chapter_num: int, issues: list[dict[str, Any]]) -> None:
+        cleaned: list[dict[str, Any]] = []
+        for issue in issues:
+            if not isinstance(issue, dict):
+                continue
+            cleaned.append(
+                {
+                    "type": str(issue.get("type", "")),
+                    "severity": str(issue.get("severity", "")),
+                    "location": str(issue.get("location", "")),
+                    "description": str(issue.get("description", "")),
+                    "suggestion": str(issue.get("suggestion", "")),
+                }
+            )
+        if cleaned:
+            self.unresolved_warnings[int(chapter_num)] = cleaned
 
     def get_stats(self) -> dict[str, int]:
         total_foreshadows = len(self.foreshadows)
@@ -272,7 +304,21 @@ class NovelMemory:
             "chapters": [asdict(item) for item in self.chapters],
             "story_analysis": self.story_analysis,
             "craft_research": self.craft_research,
+            "unresolved_warnings": self.unresolved_warnings,
         }
+
+    @classmethod
+    def _foreshadow_from_dict(cls, item: dict[str, Any]) -> ForeshadowItem:
+        return ForeshadowItem(
+            id=str(item.get("id", "")),
+            content=str(item.get("content", "")),
+            planted_chapter=int(item.get("planted_chapter", 0)),
+            resolve_chapter=int(item.get("resolve_chapter", 0)),
+            how_to_plant=str(item.get("how_to_plant", "")),
+            how_to_resolve=str(item.get("how_to_resolve", "")),
+            resolved=bool(item.get("resolved", False)),
+            resolve_note=str(item.get("resolve_note", "")),
+        )
 
     @classmethod
     def _character_from_dict(cls, item: dict[str, Any]) -> Character:
@@ -322,7 +368,7 @@ class NovelMemory:
             theme=str(payload.get("theme", "")),
             genre=str(payload.get("genre", "")),
             outline=list(payload.get("outline", [])),
-            foreshadows=[ForeshadowItem(**item) for item in payload.get("foreshadows", [])],
+            foreshadows=[cls._foreshadow_from_dict(item) for item in payload.get("foreshadows", [])],
             characters=[cls._character_from_dict(item) for item in payload.get("characters", [])],
             chapters=[
                 ChapterSummary(
@@ -343,6 +389,20 @@ class NovelMemory:
             ],
             story_analysis=payload.get("story_analysis"),
             craft_research=payload.get("craft_research"),
+            unresolved_warnings={
+                int(chapter_num): [
+                    {
+                        "type": str(issue.get("type", "")),
+                        "severity": str(issue.get("severity", "")),
+                        "location": str(issue.get("location", "")),
+                        "description": str(issue.get("description", "")),
+                        "suggestion": str(issue.get("suggestion", "")),
+                    }
+                    for issue in issues
+                    if isinstance(issue, dict)
+                ]
+                for chapter_num, issues in (payload.get("unresolved_warnings", {}) or {}).items()
+            },
         )
 
     def save(self, path: str) -> None:

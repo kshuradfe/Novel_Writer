@@ -80,6 +80,15 @@ def build_continuity_brief(
             ]
         )
 
+        unresolved = memory.unresolved_warnings.get(previous.chapter_num, [])
+        for issue in unresolved:
+            description = str(issue.get("description", "")).strip()
+            suggestion = str(issue.get("suggestion", "")).strip()
+            if description:
+                must_carry_forward.append(f"Previous chapter unresolved major issue: {description}")
+            if suggestion:
+                opening_guardrails.append(f"Resolve carried issue with care: {suggestion}")
+
     if previous_chapter_tail:
         opening_guardrails.append("不要无视上一章收尾原文中的最后一个动作、对白或悬念。")
 
