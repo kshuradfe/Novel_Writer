@@ -168,7 +168,7 @@ class AgentParsingTests(unittest.TestCase):
         self.assertIn("Qi Wanzhou", payload)
         self.assertNotIn("Tang Yu 的当前状态", payload)
 
-    def test_character_context_hides_npc_inner_intent_from_pov(self) -> None:
+    def test_character_context_hides_npc_concealed_intent_but_keeps_immediate_drive(self) -> None:
         characters = [
             Character(
                 name="Qi Wanzhou",
@@ -198,7 +198,10 @@ class AgentParsingTests(unittest.TestCase):
                         trust_level="very low",
                     )
                 ],
-                agenda=CharacterAgenda(concealed="Hide her real identity"),
+                agenda=CharacterAgenda(
+                    immediate="Keep Qi Wanzhou focused on the wrong question",
+                    concealed="Hide her real identity",
+                ),
                 inner_voice="He has started suspecting me.",
             ),
         ]
@@ -206,6 +209,7 @@ class AgentParsingTests(unittest.TestCase):
         self.assertIn("内心独白：That text message time is wrong.", context)
         self.assertNotIn("Hide her real identity", context)
         self.assertIn("对Qi Wanzhou表现出：respectful cooperation", context)
+        self.assertIn("此刻自己想做的事：Keep Qi Wanzhou focused on the wrong question", context)
 
     def test_relationship_snapshot_for_critic_keeps_directionality(self) -> None:
         characters = [

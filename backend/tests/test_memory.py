@@ -4,6 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
+from backend.agents.foreshadow import get_instructions
 from backend.memory.store import (
     ChapterSummary,
     Character,
@@ -128,6 +129,42 @@ class NovelMemoryTests(unittest.TestCase):
         self.assertLessEqual(len(recent), 300)
         self.assertIn("Ending 3", recent)
         self.assertIn("Flag 3", recent)
+
+    def test_endgame_foreshadow_context_and_instructions_are_capped(self) -> None:
+        self.memory.outline = [
+            {"chapter": 1, "title": "One", "chapter_function": "setup"},
+            {"chapter": 2, "title": "Two", "chapter_function": "investigation"},
+            {"chapter": 3, "title": "Three", "chapter_function": "reveal"},
+            {"chapter": 4, "title": "Four", "chapter_function": "aftermath"},
+        ]
+        self.memory.foreshadows = [
+            ForeshadowItem(
+                id=f"F00{i}",
+                content=f"Foreshadow {i}",
+                planted_chapter=1,
+                resolve_chapter=i,
+                how_to_plant="Plant quietly",
+                how_to_resolve="Resolve carefully",
+            )
+            for i in range(1, 6)
+        ]
+        self.memory.add_chapter(
+            ChapterSummary(
+                chapter_num=3,
+                title="Three",
+                summary="Reveal chapter summary.",
+                key_events=["Event"],
+                mood="tense",
+                ending_state="Reveal has just landed.",
+            )
+        )
+
+        macro_context = self.memory.to_macro_context()
+        instructions = get_instructions(4, self.memory)
+
+        self.assertIn("Endgame reduction note", macro_context)
+        self.assertIn("可留待续集或让其自然悬置", instructions)
+        self.assertEqual(instructions.count("回收手法"), 3)
 
     def test_save_and_load_round_trip_preserves_new_fields(self) -> None:
         self.memory.add_chapter(

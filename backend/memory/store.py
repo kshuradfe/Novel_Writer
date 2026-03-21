@@ -222,6 +222,9 @@ class NovelMemory:
         sections.append("Recent chapters:\n" + self.get_recent_context())
 
         previous = self.chapters[-1] if self.chapters else None
+        current_chapter_num = (previous.chapter_num + 1) if previous else 1
+        current_outline = self.get_outline_for_chapter(current_chapter_num) or {}
+        current_function = str(current_outline.get("chapter_function", "")).strip()
         if previous:
             if previous.ending_state:
                 sections.append("Previous chapter ending state:\n" + previous.ending_state)
@@ -230,18 +233,36 @@ class NovelMemory:
             if previous.hanging_threads:
                 sections.append(_join_lines(previous.hanging_threads, "Unresolved hanging threads:"))
 
-        pending_resolutions = self.get_pending_foreshadows((previous.chapter_num + 1) if previous else 1)
+        pending_resolutions = self.get_pending_foreshadows(current_chapter_num)
+        is_endgame = current_chapter_num >= len(self.outline) - 1 or current_function in {"reveal", "aftermath"}
+        foreshadow_limit = 3 if is_endgame else 5
+        hidden_pending = 0
+        if len(pending_resolutions) > foreshadow_limit:
+            original_count = len(pending_resolutions)
+            pending_resolutions = sorted(
+                pending_resolutions,
+                key=lambda item: (item.resolve_chapter, item.planted_chapter, item.id),
+            )[:foreshadow_limit]
+            hidden_pending = original_count - len(pending_resolutions)
         if pending_resolutions:
-            sections.append(
+            pending_block = (
                 "Pending foreshadows to resolve:\n"
                 + "\n".join(
                     f"- {item.id}: {item.content} | expected around chapter {item.resolve_chapter}"
                     for item in pending_resolutions
                 )
             )
+            if hidden_pending:
+                pending_block += (
+                    "\n"
+                    f"- Endgame reduction note: {hidden_pending} additional overdue foreshadows are intentionally hidden here; "
+                    "do not force all of them into the same chapter."
+                )
+            sections.append(pending_block)
 
         unresolved_lines: list[str] = []
-        for chapter_num in sorted(self.unresolved_warnings):
+        warning_chapters = [chapter_num for chapter_num in sorted(self.unresolved_warnings) if chapter_num < current_chapter_num]
+        for chapter_num in warning_chapters[-2:]:
             issues = self.unresolved_warnings.get(chapter_num, [])
             for issue in issues:
                 description = str(issue.get("description", "")).strip()
@@ -254,6 +275,8 @@ class NovelMemory:
                     )
                 else:
                     unresolved_lines.append(f"- Chapter {chapter_num} unresolved major issue: {description}")
+        if len(unresolved_lines) > 4:
+            unresolved_lines = unresolved_lines[-4:]
         if unresolved_lines:
             sections.append("Outstanding major issues carried forward:\n" + "\n".join(unresolved_lines))
 

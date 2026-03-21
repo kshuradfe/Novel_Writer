@@ -58,6 +58,11 @@ def build_character_context_for_writer(
                 if rel.target == pov_name:
                     lines.append(f"对{pov_name}表现出：{rel.surface}")
                     break
+            if char.agenda.immediate:
+                lines.append(
+                    f"此刻自己想做的事：{char.agenda.immediate}"
+                    "（注：这是 NPC 的内部驱动，不是对 POV 的表面呈现，Writer 应根据这个驱动决定 NPC 在场景里的行为动机，但不要直接泄露给 POV 角色）"
+                )
 
         blocks.append("\n".join(lines))
 

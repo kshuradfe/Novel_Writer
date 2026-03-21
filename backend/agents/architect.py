@@ -116,6 +116,20 @@ def _default_character_payload(item: dict[str, Any]) -> dict[str, Any]:
         "inner_voice": str(item.get("inner_voice", "")),
         "physical_and_buffs": str(item.get("physical_and_buffs", "")),
     }
+def _has_meaningful_characters(characters: list[dict[str, Any]]) -> bool:
+    return any(str(item.get("name", "")).strip() for item in characters if isinstance(item, dict))
+
+
+def _is_blueprint_complete(blueprint: dict[str, Any]) -> bool:
+    return bool(blueprint.get("outline")) and _has_meaningful_characters(blueprint.get("characters", []))
+
+
+def _parse_blueprint_response(text: str, client: Any) -> dict[str, Any]:
+    try:
+        return parse_json_block(text)
+    except Exception:
+        repaired_output = _repair_blueprint_text(client, text)
+        return parse_json_block(repaired_output)
 
 
 def _request_blueprint_text(
@@ -138,6 +152,7 @@ def _request_blueprint_text(
                         f"章节数：{num_chapters}",
                         "故事定位分析：\n" + format_story_analysis_brief(story_analysis),
                         "外部写作研究：\n" + format_craft_research_brief(craft_research),
+                        "重要约束：characters 字段不能为空，且必须至少包含支撑主要冲突的核心人物；如果人物为空，这份蓝图就是无效输出。",
                         f"请严格输出符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}",
                     ]
                 ),
@@ -231,16 +246,28 @@ def build_blueprint(
     raw_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
 
     try:
-        blueprint = parse_json_block(raw_output)
+        blueprint = _normalize_blueprint(
+            _parse_blueprint_response(raw_output, client),
+            num_chapters,
+            story_analysis,
+        )
     except Exception:
-        repaired_output = _repair_blueprint_text(client, raw_output)
-        try:
-            blueprint = parse_json_block(repaired_output)
-        except Exception:
-            retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
-            blueprint = parse_json_block(retry_output)
+        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
+        blueprint = _normalize_blueprint(
+            _parse_blueprint_response(retry_output, client),
+            num_chapters,
+            story_analysis,
+        )
 
-    blueprint = _normalize_blueprint(blueprint, num_chapters, story_analysis)
+    if not _is_blueprint_complete(blueprint):
+        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
+        blueprint = _normalize_blueprint(
+            _parse_blueprint_response(retry_output, client),
+            num_chapters,
+            story_analysis,
+        )
+        if not _is_blueprint_complete(blueprint):
+            raise RuntimeError("Architect produced an invalid blueprint: characters are missing.")
 
     memory.title = blueprint.get("title", "")
     memory.theme = blueprint.get("theme", "")
