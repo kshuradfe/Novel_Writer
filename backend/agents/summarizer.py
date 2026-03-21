@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
 from backend.memory.store import ChapterSummary
 
@@ -69,27 +70,39 @@ SUMMARY_SCHEMA_HINT = """
 """.strip()
 
 
-def _repair_summary_text(client: Any, invalid_text: str) -> str:
+def _repair_summary_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是一个 JSON 修复器。"
+        "请把用户提供的章节状态记忆修复为合法 JSON 对象。"
+        "保留原有语义，不要补充说明，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请把下面这段章节状态记忆修复成合法 JSON。\n"
+        f"目标结构：\n{SUMMARY_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_SUMMARIZER,
-        system=(
-            "你是一个 JSON 修复器。"
-            "请把用户提供的章节状态记忆修复为合法 JSON 对象。"
-            "保留原有语义，不要补充说明，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段章节状态记忆修复成合法 JSON。\n"
-                    f"目标结构：\n{SUMMARY_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="summarizer",
+            stage="summary_repair",
+            model=config.MODEL_FAST,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def _coerce_list(value: Any, limit: int) -> list[str]:
@@ -105,7 +118,12 @@ def summarize_chapter(
     chapter_text: str,
     chapter_num: int,
     chapter_title: str,
+    logger: AgentTraceLogger | None = None,
 ) -> ChapterSummary:
+    user_content = (
+        f"请为第 {chapter_num} 章《{chapter_title}》生成状态记忆。\n\n"
+        f"章节正文：\n{chapter_text}"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_SUMMARIZER,
@@ -113,19 +131,26 @@ def summarize_chapter(
         messages=[
             {
                 "role": "user",
-                "content": (
-                    f"请为第 {chapter_num} 章《{chapter_title}》生成状态记忆。\n\n"
-                    f"章节正文：\n{chapter_text}"
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="summarizer",
+            stage="summary",
+            model=config.MODEL_FAST,
+            system_prompt=SUMMARIZER_SYSTEM_PROMPT,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"chapter_num": chapter_num},
+        )
     try:
         payload = parse_json_block(raw_text)
     except Exception:
-        repaired_text = _repair_summary_text(client, raw_text)
+        repaired_text = _repair_summary_text(client, raw_text, logger)
         try:
             payload = parse_json_block(repaired_text)
         except Exception as repair_exc:

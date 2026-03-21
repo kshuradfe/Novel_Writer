@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
 from backend.agents.story_structure import normalize_chapter_function
 from backend.memory.store import NovelMemory
@@ -58,27 +59,43 @@ OUTLINE_ADJUSTER_SCHEMA_HINT = """
 """.strip()
 
 
-def _repair_outline_adjustment_text(client: Any, invalid_text: str) -> str:
+def _repair_outline_adjustment_text(
+    client: Any,
+    invalid_text: str,
+    logger: AgentTraceLogger | None = None,
+) -> str:
+    system_prompt = (
+        "你是 JSON 修复器。"
+        "请把用户提供的大纲调整结果修复为合法 JSON。"
+        "保留原始语义，不要添加解释，不要使用 Markdown。"
+    )
+    user_content = (
+        "请把下面这段大纲调整结果修复成合法 JSON。\n"
+        f"目标结构：\n{OUTLINE_ADJUSTER_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_ARCHITECT,
-        system=(
-            "你是 JSON 修复器。"
-            "请把用户提供的大纲调整结果修复为合法 JSON。"
-            "保留原始语义，不要添加解释，不要使用 Markdown。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段大纲调整结果修复成合法 JSON。\n"
-                    f"目标结构：\n{OUTLINE_ADJUSTER_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="outline_adjuster",
+            stage="outline_adjustment_repair",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def adjust_future_outline(
@@ -88,11 +105,22 @@ def adjust_future_outline(
     adjustment_note: str,
     chapter_text: str,
     chapter_summary: str,
+    logger: AgentTraceLogger | None = None,
 ) -> list[dict[str, Any]]:
     future_outline = [dict(item) for item in memory.outline if int(item.get("chapter", 0)) > current_chapter]
     if not future_outline or not adjustment_note.strip():
         return []
 
+    user_content = "\n\n".join(
+        [
+            f"当前章节：第{current_chapter}章",
+            "Critic 给出的后续大纲调整建议：\n" + adjustment_note.strip(),
+            "本章实际正文：\n" + chapter_text,
+            "本章摘要：\n" + chapter_summary,
+            "当前后续大纲：\n" + json.dumps(future_outline, ensure_ascii=False, indent=2),
+            "请只输出更新后的 future outline，不要改动当前章以前的内容。",
+        ]
+    )
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_ARCHITECT,
@@ -100,25 +128,26 @@ def adjust_future_outline(
         messages=[
             {
                 "role": "user",
-                "content": "\n\n".join(
-                    [
-                        f"当前章节：第{current_chapter}章",
-                        "Critic 给出的后续大纲调整建议：\n" + adjustment_note.strip(),
-                        "本章实际正文：\n" + chapter_text,
-                        "本章摘要：\n" + chapter_summary,
-                        "当前后续大纲：\n" + json.dumps(future_outline, ensure_ascii=False, indent=2),
-                        "请只输出更新后的 future outline，不要改动当前章以前的内容。",
-                    ]
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="outline_adjuster",
+            stage="outline_adjustment",
+            model=config.MODEL_STRONG,
+            system_prompt=OUTLINE_ADJUSTER_SYSTEM_PROMPT,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"current_chapter": current_chapter, "future_count": len(future_outline)},
+        )
     try:
         payload = parse_json_block(raw_text)
     except Exception:
-        repaired = _repair_outline_adjustment_text(client, raw_text)
+        repaired = _repair_outline_adjustment_text(client, raw_text, logger)
         payload = parse_json_block(repaired)
 
     updated_outline = list(payload.get("updated_outline", []))

@@ -10,6 +10,7 @@ if __package__ in {None, ""}:
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 from backend import config
+from backend.agents.agent_logger import build_agent_trace_logger
 from backend.agents.architect import build_blueprint
 from backend.agents.character import update_characters
 from backend.agents.continuity import (
@@ -184,6 +185,7 @@ def _apply_outline_adjustment(
     review: dict[str, Any],
     chapter_text: str,
     chapter_summary: str,
+    logger: Any | None = None,
 ) -> None:
     adjustment_note = str(review.get("outline_adjustment_note", "")).strip()
     if not adjustment_note:
@@ -196,6 +198,7 @@ def _apply_outline_adjustment(
         adjustment_note=adjustment_note,
         chapter_text=chapter_text,
         chapter_summary=chapter_summary,
+        logger=logger,
     )
     if not updated_future_outline:
         return
@@ -227,6 +230,7 @@ def _repair_recent_continuity_memory(
     task_id: str,
     memory: NovelMemory,
     chapters_back: int = 3,
+    logger: Any | None = None,
 ) -> None:
     recent = memory.chapters[-chapters_back:]
     for chapter in recent:
@@ -236,7 +240,7 @@ def _repair_recent_continuity_memory(
             chapter_text = task_manager.read_chapter_text(task_id, chapter.chapter_num)
         except FileNotFoundError:
             continue
-        refreshed = summarize_chapter(client, chapter_text, chapter.chapter_num, chapter.title)
+        refreshed = summarize_chapter(client, chapter_text, chapter.chapter_num, chapter.title, logger=logger)
         memory.add_chapter(refreshed)
 
 
@@ -253,6 +257,7 @@ def generate_novel(
     client = llm_client or get_llm_client()
     style_prompt = _style_prompt(style_hint)
     use_web_research = config.ENABLE_WEB_RESEARCH if web_research_enabled is None else web_research_enabled
+    logger = build_agent_trace_logger(task_manager.task_dir(task_id))
 
     try:
         memory = task_manager.load_memory(task_id) if resume else None
@@ -260,14 +265,14 @@ def generate_novel(
             memory = NovelMemory()
 
             task_manager.emit(task_id, "analysis_start")
-            analysis = analyze_story(client, premise, num_chapters, style_hint)
+            analysis = analyze_story(client, premise, num_chapters, style_hint, logger=logger)
             memory.story_analysis = analysis
             task_manager.save_story_analysis(task_id, analysis)
             task_manager.persist_memory(task_id, memory)
             task_manager.emit(task_id, "analysis_done", {"story_analysis": analysis})
 
             task_manager.emit(task_id, "research_start")
-            craft_research, notes = research_story_craft(client, analysis, use_web=use_web_research)
+            craft_research, notes = research_story_craft(client, analysis, use_web=use_web_research, logger=logger)
             notes_path = task_manager.save_research_notes(task_id, notes)
             memory.craft_research = craft_research
             task_manager.persist_memory(task_id, memory)
@@ -289,6 +294,7 @@ def generate_novel(
                 memory,
                 story_analysis=memory.story_analysis,
                 craft_research=memory.craft_research,
+                logger=logger,
             )
             task_manager.save_blueprint(task_id, blueprint)
             task_manager.persist_memory(task_id, memory)
@@ -325,7 +331,7 @@ def generate_novel(
         vector_store = build_vector_store(enabled=should_use_vector_context(memory, planned_total_chapters))
 
         if resume and memory.chapters:
-            _repair_recent_continuity_memory(client, task_manager, task_id, memory)
+            _repair_recent_continuity_memory(client, task_manager, task_id, memory, logger=logger)
             task_manager.persist_memory(task_id, memory)
             _prime_vector_store(task_manager, task_id, memory, vector_store)
 
@@ -392,6 +398,7 @@ def generate_novel(
                     previous_chapter_tail=previous_tail,
                     relevant_context=relevant_context_text,
                     previous_draft=previous_draft if attempt > 0 else "",
+                    logger=logger,
                 )
 
                 task_manager.emit(task_id, "critic_start", {"chapter": chapter_num})
@@ -403,6 +410,7 @@ def generate_novel(
                     previous_chapter_tail=previous_tail,
                     continuity_brief=continuity_text,
                     review_context=review_context,
+                    logger=logger,
                 )
                 task_manager.emit(task_id, "critic_done", {"review": review, "chapter": chapter_num})
 
@@ -424,10 +432,11 @@ def generate_novel(
                         chapter_num,
                         memory,
                         pov_name=pov_name,
+                        logger=logger,
                     )
                     outline = memory.get_outline_for_chapter(chapter_num) or {}
                     chapter_title = outline.get("title", f"第{chapter_num}章")
-                    summary = summarize_chapter(client, chapter_text, chapter_num, chapter_title)
+                    summary = summarize_chapter(client, chapter_text, chapter_num, chapter_title, logger=logger)
                     memory.add_chapter(summary)
                     _apply_outline_adjustment(
                         client=client,
@@ -438,6 +447,7 @@ def generate_novel(
                         review=review,
                         chapter_text=chapter_text,
                         chapter_summary=summary.summary,
+                        logger=logger,
                     )
                     task_manager.save_chapter_text(task_id, chapter_num, chapter_text)
                     task_manager.persist_memory(task_id, memory)

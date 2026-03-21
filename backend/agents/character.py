@@ -4,6 +4,7 @@ import json
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_array, response_text, strip_code_fences
 from backend.memory.store import (
     Character,
@@ -14,6 +15,11 @@ from backend.memory.store import (
 )
 
 
+MAX_CRITICAL_SECRETS = 4
+MAX_SUSPECTS = 4
+MAX_WRONG_BELIEFS = 4
+
+
 CHARACTER_UPDATE_SYSTEM_PROMPT = """
 你是一位专业的角色状态追踪编辑，负责在每章写完后对出场人物做精确的状态 Diff。
 
@@ -22,7 +28,16 @@ CHARACTER_UPDATE_SYSTEM_PROMPT = """
 1. 该人物在上一章结束时的完整状态（JSON）
 2. 本章正文
 
-你的任务是输出更新后的状态。不是从零重建，而是在旧状态基础上做最小化的精确修改。
+你的任务是输出更新后的状态。不是从零重建，而是在旧状态基础上做最小化、精确、可追踪的修改。
+
+【这次更新的最高原则：增量 + 清退】
+人物记忆不是越积越多，而是只保留会影响后续剧情和行为的那一层。
+你输出的不是“新增了什么”，而是“本章结束后，这个人真正还带着什么往下一章走”。
+
+每次更新时，请先判断每条旧信息属于哪一种：
+1. 继续有效，必须保留
+2. 被新信息替代，应改写或合并
+3. 已被证伪、已公开、已兑现、已失去推动作用，应删除
 
 【各字段更新规则】
 
@@ -33,8 +48,8 @@ current_state（第三人称摘要）
 inner_voice（第一人称内心独白）
 - 30-50字，必须是一个具体的、还没解决的东西
 - 不是对自身状态的总结
-- 错误：「我现在很迷茫，不知道该相信谁。」
-- 正确：「他昨晚说“我不在场”时摸了左耳，我爸撒谎也是这个动作，但我不确定自己是不是在过度联想。」
+- 错误：“我现在很迷茫，不知道该相信谁。”
+- 正确：“他昨晚说‘我不在场’时摸了左耳，我爸撒谎也是这个动作，但我不确定自己是不是在过度联想。”
 
 relations（单向关系）
 - 关系是有方向的，A眼中的B和B眼中的A是独立的两条记录
@@ -43,26 +58,43 @@ relations（单向关系）
 - last_interaction 更新为本章章号和一句话描述
 
 knowledge
-- critical_secrets：只记录核心机密、致命把柄、能推动剧情的关键线索
-  不记录日常琐事和可从场景推断的常识
-  本章新增的才加入，旧的继续保留
-- suspects：本章新增的怀疑加入；若本章已证实或推翻，则移出
+- critical_secrets：
+  只记录仍然能推动后续剧情的核心机密、致命把柄、关键线索
+  不记录日常琐事、可从场景推断的常识、已经完全公开或已经兑现完毕的历史说明
+  如果新信息替代了旧秘密，请合并或改写，不要两条都留
+  输出时请主动压缩，只保留最关键的少数几条
+- suspects：
+  只保留此刻仍然活跃的怀疑对象
+  被证伪、被转移、已经不再构成当前怀疑焦点的人必须移出
+  不要把所有曾经怀疑过的人都一直挂着
 - wrong_beliefs：
-  本章之前就有的错误认知继续保留
-  本章被识破的错误认知移到 critical_secrets，并从 wrong_beliefs 删除
-  本章新产生的错误认知加入
+  只保留此刻仍在影响人物判断的错误认知
+  如果本章已被证伪，必须删除，或转化为人物现在真正掌握的关键信息
+  不要让旧的错误认知长期堆积
 
 agenda
-- immediate：本章末尾若已执行则清空；未执行则保留原文
-- deferred：这是跨章追踪字段，只要没有章节正文明确交代了结果，就原样保留
-  本章完成了旧的 deferred 才清空；有新的跨章计划才新增
-- concealed：本章有变化才更新，没变化原样保留
+- immediate：
+  只保留人物在本章结束这一刻马上想做的事
+  已执行、已放弃、只是本章一时冲动的，不要保留
+- deferred：
+  只保留真正跨章的决定、计划、承诺、追查方向
+  短期冲动、当场就该处理的念头，不要挂到 deferred
+  如果旧的 deferred 已完成、已失效、已被别的新目标替代，必须清空或改写
+- concealed：
+  保留人物此刻仍在掩盖、表演或隐瞒的事
+  如果已经暴露或人物已不再掩盖，必须更新或删除
 
 physical_and_buffs
 - 记录影响行动能力的肉身状态：伤势、疲劳、中毒、特殊增益/减益
-- 格式示例：「左臂枪伤未愈（第12章）」「极度饥饿」「慢性毒发作期」
+- 格式示例：“左臂枪伤未愈（第12章）”“极度饥饿”“慢性毒发作期”
 - 本章已自然康复或解除的状态请删除
 - 没有特殊状态时输出空字符串
+
+【输出纪律】
+- 你输出的是“压缩后的最新状态”，不是流水账式累加
+- 同类列表请自动去重
+- 如果某类信息已经无效，就不要因为“曾经出现过”而保留它
+- 如果旧信息可以被一条更准确的新信息覆盖，就直接覆盖
 
 【输出格式】
 只输出 JSON 数组，每个元素对应一个需要更新的人物。
@@ -98,15 +130,72 @@ physical_and_buffs
 """.strip()
 
 
+def _clean_text(value: Any) -> str:
+    return str(value).strip()
+
+
 def _clean_list(items: Any) -> list[str]:
     if not isinstance(items, list):
         return []
     cleaned: list[str] = []
     for item in items:
-        text = str(item).strip()
+        text = _clean_text(item)
         if text:
             cleaned.append(text)
     return cleaned
+
+
+def _dedupe_preserve_order(items: list[str]) -> list[str]:
+    seen: set[str] = set()
+    deduped: list[str] = []
+    for item in items:
+        key = item.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        deduped.append(item)
+    return deduped
+
+
+def _compact_list(items: list[str], limit: int) -> list[str]:
+    return _dedupe_preserve_order([item for item in items if item.strip()])[:limit]
+
+
+def _compact_character_state(char: Character) -> None:
+    char.current_state = char.current_state.strip()
+    char.inner_voice = char.inner_voice.strip()
+    char.physical_and_buffs = char.physical_and_buffs.strip()
+
+    char.knowledge.critical_secrets = _compact_list(
+        char.knowledge.critical_secrets,
+        MAX_CRITICAL_SECRETS,
+    )
+    char.knowledge.suspects = _compact_list(
+        char.knowledge.suspects,
+        MAX_SUSPECTS,
+    )
+
+    wrong_beliefs = _dedupe_preserve_order(
+        [item for item in char.knowledge.wrong_beliefs if item.strip()]
+    )
+    secret_keys = {item.casefold() for item in char.knowledge.critical_secrets}
+    suspect_keys = {item.casefold() for item in char.knowledge.suspects}
+    char.knowledge.wrong_beliefs = [
+        item
+        for item in wrong_beliefs
+        if item.casefold() not in secret_keys and item.casefold() not in suspect_keys
+    ][:MAX_WRONG_BELIEFS]
+
+    char.agenda.immediate = char.agenda.immediate.strip()
+    char.agenda.deferred = char.agenda.deferred.strip()
+    char.agenda.concealed = char.agenda.concealed.strip()
+
+    if (
+        char.agenda.immediate
+        and char.agenda.deferred
+        and char.agenda.immediate.casefold() == char.agenda.deferred.casefold()
+    ):
+        char.agenda.immediate = ""
 
 
 def _serialize_character_for_prompt(char: Character) -> str:
@@ -144,13 +233,13 @@ def _serialize_character_for_prompt(char: Character) -> str:
 
 def _apply_update_to_character(char: Character, update: dict[str, Any]) -> None:
     if update.get("current_state"):
-        char.current_state = str(update["current_state"])
+        char.current_state = _clean_text(update["current_state"])
 
     if update.get("inner_voice"):
-        char.inner_voice = str(update["inner_voice"])
+        char.inner_voice = _clean_text(update["inner_voice"])
 
     if "physical_and_buffs" in update:
-        char.physical_and_buffs = str(update.get("physical_and_buffs", ""))
+        char.physical_and_buffs = _clean_text(update.get("physical_and_buffs", ""))
 
     if "relations" in update and isinstance(update["relations"], list):
         existing = {rel.target: rel for rel in char.relations}
@@ -159,15 +248,15 @@ def _apply_update_to_character(char: Character, update: dict[str, Any]) -> None:
         for rel_data in update["relations"]:
             if not isinstance(rel_data, dict):
                 continue
-            target = str(rel_data.get("target", "")).strip()
+            target = _clean_text(rel_data.get("target", ""))
             if not target:
                 continue
             replacement = CharacterRelation(
                 target=target,
-                surface=str(rel_data.get("surface", "")),
-                underlying=str(rel_data.get("underlying", "")),
-                last_interaction=str(rel_data.get("last_interaction", "")),
-                trust_level=str(rel_data.get("trust_level", "")),
+                surface=_clean_text(rel_data.get("surface", "")),
+                underlying=_clean_text(rel_data.get("underlying", "")),
+                last_interaction=_clean_text(rel_data.get("last_interaction", "")),
+                trust_level=_clean_text(rel_data.get("trust_level", "")),
             )
             if target not in existing:
                 ordered_targets.append(target)
@@ -187,35 +276,49 @@ def _apply_update_to_character(char: Character, update: dict[str, Any]) -> None:
     if "agenda" in update and isinstance(update["agenda"], dict):
         agenda = update["agenda"]
         if "immediate" in agenda:
-            char.agenda.immediate = str(agenda.get("immediate", ""))
+            char.agenda.immediate = _clean_text(agenda.get("immediate", ""))
         if "deferred" in agenda:
-            char.agenda.deferred = str(agenda.get("deferred", ""))
+            char.agenda.deferred = _clean_text(agenda.get("deferred", ""))
         if "concealed" in agenda:
-            char.agenda.concealed = str(agenda.get("concealed", ""))
+            char.agenda.concealed = _clean_text(agenda.get("concealed", ""))
+
+    _compact_character_state(char)
 
 
-def _repair_character_updates(client: Any, invalid_text: str) -> str:
+def _repair_character_updates(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是 JSON 修复器。"
+        "请将用户提供的人物状态更新结果修复为一个合法 JSON 数组。"
+        "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请将下面这段人物状态更新输出修复成合法 JSON 数组。\n"
+        "目标结构：每个元素包含 name, current_state, inner_voice, "
+        "physical_and_buffs, relations, knowledge, agenda 字段。\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_CHARACTER,
-        system=(
-            "你是 JSON 修复器。"
-            "请将用户提供的人物状态更新结果修复为一个合法 JSON 数组。"
-            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请将下面这段人物状态更新输出修复成合法 JSON 数组。\n"
-                    "目标结构：每个元素包含 name, current_state, inner_voice, "
-                    "physical_and_buffs, relations, knowledge, agenda 字段。\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="character",
+            stage="character_repair",
+            model=config.MODEL_FAST,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def update_characters(
@@ -225,12 +328,13 @@ def update_characters(
     memory: NovelMemory,
     pov_name: str = "",
     visible_names: list[str] | None = None,
+    logger: AgentTraceLogger | None = None,
 ) -> list[dict[str, Any]]:
     if not memory.characters:
         return []
 
     if visible_names is not None:
-        visible = {name for name in visible_names if str(name).strip()}
+        visible = {name for name in visible_names if _clean_text(name)}
         characters_to_update = [char for char in memory.characters if char.name in visible]
     elif pov_name:
         characters_to_update = memory.characters
@@ -245,6 +349,14 @@ def update_characters(
         for char in characters_to_update
     )
 
+    user_content = "\n\n".join(
+        [
+            f"第 {chapter_num} 章正文：\n{chapter_text}",
+            "以下是各人物在本章开始前的完整状态，请在此基础上做 Diff 更新：",
+            old_states_block,
+        ]
+    )
+
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_CHARACTER,
@@ -252,25 +364,33 @@ def update_characters(
         messages=[
             {
                 "role": "user",
-                "content": "\n\n".join(
-                    [
-                        f"第 {chapter_num} 章正文：\n{chapter_text}",
-                        "以下是各人物在本章开始前的完整状态，请在此基础上做 Diff 更新：",
-                        old_states_block,
-                    ]
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response).strip()
+    if logger is not None:
+        logger.log_exchange(
+            agent="character",
+            stage="character_update",
+            model=config.MODEL_FAST,
+            system_prompt=CHARACTER_UPDATE_SYSTEM_PROMPT,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={
+                "chapter_num": chapter_num,
+                "visible_count": len(characters_to_update),
+                "pov_name": pov_name,
+            },
+        )
     if not raw_text:
         return []
 
     try:
         updates = parse_json_array(raw_text)
     except Exception:
-        repaired_text = _repair_character_updates(client, raw_text)
+        repaired_text = _repair_character_updates(client, raw_text, logger)
         if not repaired_text.strip():
             return []
         try:

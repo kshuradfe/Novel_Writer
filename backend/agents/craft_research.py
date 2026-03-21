@@ -7,6 +7,7 @@ from urllib.parse import parse_qs, quote, unquote, urlparse
 from urllib.request import Request, urlopen
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
 
 USER_AGENT = (
@@ -115,33 +116,46 @@ def _fallback_research(analysis: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def _repair_research_payload(client: Any, invalid_text: str) -> str:
+def _repair_research_payload(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是 JSON 修复器。"
+        "请把用户提供的研究总结修复为一个合法 JSON 对象。"
+        "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请把下面这段研究总结输出修复成合法 JSON。\n"
+        f"目标结构：{CRAFT_RESEARCH_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
-        system=(
-            "你是 JSON 修复器。"
-            "请把用户提供的研究总结修复为一个合法 JSON 对象。"
-            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段研究总结输出修复成合法 JSON。\n"
-                    f"目标结构：{CRAFT_RESEARCH_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="craft_research",
+            stage="research_repair",
+            model=config.MODEL_FAST,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def synthesize_craft_research(
     client: Any,
     analysis: dict[str, Any],
     materials: list[dict[str, str]],
+    logger: AgentTraceLogger | None = None,
 ) -> dict[str, Any]:
     if not materials:
         return _fallback_research(analysis)
@@ -159,6 +173,12 @@ def synthesize_craft_research(
             )
         )
 
+    user_content = (
+        "请基于以下故事定位和外部资料，提炼可执行的创作要求。\n\n"
+        f"故事定位：{analysis}\n\n"
+        "外部资料：\n"
+        + "\n\n---\n\n".join(source_blocks)
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
@@ -166,21 +186,26 @@ def synthesize_craft_research(
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请基于以下故事定位和外部资料，提炼可执行的创作要求。\n\n"
-                    f"故事定位：{analysis}\n\n"
-                    "外部资料：\n"
-                    + "\n\n---\n\n".join(source_blocks)
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="craft_research",
+            stage="research_synthesis",
+            model=config.MODEL_FAST,
+            system_prompt=CRAFT_RESEARCH_SYSTEM_PROMPT,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"materials_count": len(materials)},
+        )
     try:
         payload = parse_json_block(raw_text)
     except Exception:
-        repaired = _repair_research_payload(client, raw_text)
+        repaired = _repair_research_payload(client, raw_text, logger)
         payload = parse_json_block(repaired)
 
     payload["must_haves"] = [str(item).strip() for item in payload.get("must_haves", []) if str(item).strip()][:5]
@@ -245,6 +270,7 @@ def research_story_craft(
     client: Any,
     analysis: dict[str, Any],
     use_web: bool = True,
+    logger: AgentTraceLogger | None = None,
 ) -> tuple[dict[str, Any], str]:
     materials: list[dict[str, str]] = []
 
@@ -265,7 +291,7 @@ def research_story_craft(
                 materials.append({**result, "excerpt": excerpt})
 
     try:
-        research = synthesize_craft_research(client, analysis, materials)
+        research = synthesize_craft_research(client, analysis, materials, logger)
     except Exception:
         research = _fallback_research(analysis)
     notes = render_research_notes(analysis, research)

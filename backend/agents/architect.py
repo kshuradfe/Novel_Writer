@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.story_structure import ensure_outline_functions
@@ -124,11 +125,11 @@ def _is_blueprint_complete(blueprint: dict[str, Any]) -> bool:
     return bool(blueprint.get("outline")) and _has_meaningful_characters(blueprint.get("characters", []))
 
 
-def _parse_blueprint_response(text: str, client: Any) -> dict[str, Any]:
+def _parse_blueprint_response(text: str, client: Any, logger: AgentTraceLogger | None = None) -> dict[str, Any]:
     try:
         return parse_json_block(text)
     except Exception:
-        repaired_output = _repair_blueprint_text(client, text)
+        repaired_output = _repair_blueprint_text(client, text, logger)
         return parse_json_block(repaired_output)
 
 
@@ -138,51 +139,77 @@ def _request_blueprint_text(
     num_chapters: int,
     story_analysis: dict[str, Any] | None,
     craft_research: dict[str, Any] | None,
+    logger: AgentTraceLogger | None = None,
 ) -> str:
+    system_prompt = ARCHITECT_SYSTEM_PROMPT.format(human_writer_directive=HUMAN_WRITER_DIRECTIVE)
+    user_content = "\n\n".join(
+        [
+            f"故事设定：{premise}",
+            f"章节数：{num_chapters}",
+            "故事定位分析：\n" + format_story_analysis_brief(story_analysis),
+            "外部写作研究：\n" + format_craft_research_brief(craft_research),
+            "重要约束：characters 字段不能为空，且必须至少包含支撑主要冲突的核心人物；如果人物为空，这份蓝图就是无效输出。",
+            f"请严格输出符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}",
+        ]
+    )
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_ARCHITECT,
-        system=ARCHITECT_SYSTEM_PROMPT.format(human_writer_directive=HUMAN_WRITER_DIRECTIVE),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": "\n\n".join(
-                    [
-                        f"故事设定：{premise}",
-                        f"章节数：{num_chapters}",
-                        "故事定位分析：\n" + format_story_analysis_brief(story_analysis),
-                        "外部写作研究：\n" + format_craft_research_brief(craft_research),
-                        "重要约束：characters 字段不能为空，且必须至少包含支撑主要冲突的核心人物；如果人物为空，这份蓝图就是无效输出。",
-                        f"请严格输出符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}",
-                    ]
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="architect",
+            stage="blueprint_request",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+            meta={"num_chapters": num_chapters},
+        )
+    return output_text
 
 
-def _repair_blueprint_text(client: Any, invalid_text: str) -> str:
+def _repair_blueprint_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是 JSON 修复器。"
+        "请将用户提供的蓝图内容修复为一个合法 JSON 对象。"
+        "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请把下面这段蓝图输出修复成合法 JSON。\n"
+        f"目标结构：{BLUEPRINT_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_ARCHITECT,
-        system=(
-            "你是 JSON 修复器。"
-            "请将用户提供的蓝图内容修复为一个合法 JSON 对象。"
-            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段蓝图输出修复成合法 JSON。\n"
-                    f"目标结构：{BLUEPRINT_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="architect",
+            stage="blueprint_repair",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def _normalize_blueprint(
@@ -242,27 +269,28 @@ def build_blueprint(
     memory: NovelMemory,
     story_analysis: dict[str, Any] | None = None,
     craft_research: dict[str, Any] | None = None,
+    logger: AgentTraceLogger | None = None,
 ) -> dict[str, Any]:
-    raw_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
+    raw_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
 
     try:
         blueprint = _normalize_blueprint(
-            _parse_blueprint_response(raw_output, client),
+            _parse_blueprint_response(raw_output, client, logger),
             num_chapters,
             story_analysis,
         )
     except Exception:
-        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
+        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
         blueprint = _normalize_blueprint(
-            _parse_blueprint_response(retry_output, client),
+            _parse_blueprint_response(retry_output, client, logger),
             num_chapters,
             story_analysis,
         )
 
     if not _is_blueprint_complete(blueprint):
-        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research)
+        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
         blueprint = _normalize_blueprint(
-            _parse_blueprint_response(retry_output, client),
+            _parse_blueprint_response(retry_output, client, logger),
             num_chapters,
             story_analysis,
         )

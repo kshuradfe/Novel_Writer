@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
 
 
@@ -54,30 +55,54 @@ STORY_ANALYSIS_SCHEMA_HINT = """
 """.strip()
 
 
-def _repair_story_analysis(client: Any, invalid_text: str) -> str:
+def _repair_story_analysis(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是 JSON 修复器。"
+        "请把用户提供的故事分析结果修复为一个合法 JSON 对象。"
+        "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请把下面这段故事分析输出修复成合法 JSON。\n"
+        f"目标结构：{STORY_ANALYSIS_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_ANALYZER,
-        system=(
-            "你是 JSON 修复器。"
-            "请把用户提供的故事分析结果修复为一个合法 JSON 对象。"
-            "保留原有语义，不要添加说明，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段故事分析输出修复成合法 JSON。\n"
-                    f"目标结构：{STORY_ANALYSIS_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="story_analyzer",
+            stage="analysis_repair",
+            model=config.MODEL_FAST,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
-def analyze_story(client: Any, premise: str, num_chapters: int, style_hint: str) -> dict[str, Any]:
+def analyze_story(
+    client: Any,
+    premise: str,
+    num_chapters: int,
+    style_hint: str,
+    logger: AgentTraceLogger | None = None,
+) -> dict[str, Any]:
+    user_content = (
+        f"故事设定：{premise}\n"
+        f"章节数：{num_chapters}\n"
+        f"风格锚点：{style_hint or '未提供'}\n"
+        "请先判断它真正属于什么形式的小说，再给出后续写作需要研究的技巧方向。"
+    )
     response = client.messages.create(
         model=config.MODEL_FAST,
         max_tokens=config.TOKEN_ANALYZER,
@@ -85,21 +110,26 @@ def analyze_story(client: Any, premise: str, num_chapters: int, style_hint: str)
         messages=[
             {
                 "role": "user",
-                "content": (
-                    f"故事设定：{premise}\n"
-                    f"章节数：{num_chapters}\n"
-                    f"风格锚点：{style_hint or '未提供'}\n"
-                    "请先判断它真正属于什么形式的小说，再给出后续写作需要研究的技巧方向。"
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="story_analyzer",
+            stage="analysis",
+            model=config.MODEL_FAST,
+            system_prompt=STORY_ANALYZER_SYSTEM_PROMPT,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"num_chapters": num_chapters},
+        )
     try:
         payload = parse_json_block(raw_text)
     except Exception:
-        repaired = _repair_story_analysis(client, raw_text)
+        repaired = _repair_story_analysis(client, raw_text, logger)
         payload = parse_json_block(repaired)
 
     payload["subgenres"] = [str(item).strip() for item in payload.get("subgenres", []) if str(item).strip()][:3]

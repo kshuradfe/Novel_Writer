@@ -168,6 +168,160 @@ class AgentParsingTests(unittest.TestCase):
         self.assertIn("Qi Wanzhou", payload)
         self.assertNotIn("Tang Yu 的当前状态", payload)
 
+    def test_update_characters_compacts_lists_and_prevents_append_only_memory(self) -> None:
+        memory = NovelMemory(
+            characters=[
+                Character(
+                    name="Tang Yu",
+                    traits=["restrained"],
+                    background="Editor",
+                    arc="Revenge",
+                    current_state="Still hiding the larger plan",
+                    knowledge=CharacterKnowledge(
+                        critical_secrets=[
+                            "Knows where the ledger is hidden",
+                            "Knows where the ledger is hidden",
+                            "Understands why Lin Moxuan feared the old archive",
+                            "Knows the backup key is missing",
+                            "Knows who sent the midnight message",
+                            "Knows the sealed photo was moved",
+                        ],
+                        suspects=[
+                            "Qi Wanzhou",
+                            "Qi Wanzhou",
+                            "Shen Mo",
+                            "Old Meng",
+                            "Su Li",
+                        ],
+                        wrong_beliefs=[
+                            "Believes Qi Wanzhou has already seen the diary",
+                            "Believes Qi Wanzhou has already seen the diary",
+                            "Knows who sent the midnight message",
+                            "Believes Shen Mo will stay silent forever",
+                            "Believes Su Li still trusts Lin Moxuan",
+                        ],
+                    ),
+                    agenda=CharacterAgenda(
+                        immediate="Move the ledger before dawn",
+                        deferred="Move the ledger before dawn",
+                        concealed="Hide her real identity",
+                    ),
+                )
+            ]
+        )
+        client = FakeClient(
+            [
+                """
+                [
+                  {
+                    "name": "Tang Yu",
+                    "current_state": "She is still outwardly calm, but her choices have narrowed and she is prioritizing the ledger over every other risk.",
+                    "knowledge": {
+                      "critical_secrets": [
+                        "Knows where the ledger is hidden",
+                        "Knows where the ledger is hidden",
+                        "Knows the backup key is missing",
+                        "Knows who sent the midnight message",
+                        "Knows the sealed photo was moved",
+                        "Knows who destroyed the receipt"
+                      ],
+                      "suspects": [
+                        "Qi Wanzhou",
+                        "Qi Wanzhou",
+                        "Shen Mo",
+                        "Su Li",
+                        "Old Meng",
+                        "Hong Tang"
+                      ],
+                      "wrong_beliefs": [
+                        "Believes Qi Wanzhou has already seen the diary",
+                        "Knows who sent the midnight message",
+                        "Believes Shen Mo will stay silent forever",
+                        "Believes Su Li still trusts Lin Moxuan",
+                        "Believes Hong Tang does not suspect her"
+                      ]
+                    },
+                    "agenda": {
+                      "immediate": "Move the ledger before dawn",
+                      "deferred": "Move the ledger before dawn",
+                      "concealed": "Hide her real identity"
+                    }
+                  }
+                ]
+                """
+            ]
+        )
+
+        update_characters(client, "Tang Yu spends the chapter protecting the ledger.", 4, memory)
+
+        char = memory.characters[0]
+        self.assertEqual(
+            char.knowledge.critical_secrets,
+            [
+                "Knows where the ledger is hidden",
+                "Knows the backup key is missing",
+                "Knows who sent the midnight message",
+                "Knows the sealed photo was moved",
+            ],
+        )
+        self.assertEqual(
+            char.knowledge.suspects,
+            ["Qi Wanzhou", "Shen Mo", "Su Li", "Old Meng"],
+        )
+        self.assertNotIn("Knows who sent the midnight message", char.knowledge.wrong_beliefs)
+        self.assertEqual(
+            char.knowledge.wrong_beliefs,
+            [
+                "Believes Qi Wanzhou has already seen the diary",
+                "Believes Shen Mo will stay silent forever",
+                "Believes Su Li still trusts Lin Moxuan",
+                "Believes Hong Tang does not suspect her",
+            ],
+        )
+        self.assertEqual(char.agenda.immediate, "")
+        self.assertEqual(char.agenda.deferred, "Move the ledger before dawn")
+
+    def test_update_characters_can_clear_outdated_wrong_beliefs(self) -> None:
+        memory = NovelMemory(
+            characters=[
+                Character(
+                    name="Qi Wanzhou",
+                    traits=["calm", "sharp"],
+                    background="Mystery writer",
+                    arc="Faces truth",
+                    current_state="Watching quietly",
+                    knowledge=CharacterKnowledge(
+                        wrong_beliefs=[
+                            "Believes Tang Yu acted alone",
+                            "Believes the diary is still in the study",
+                        ]
+                    ),
+                )
+            ]
+        )
+        client = FakeClient(
+            [
+                """
+                [
+                  {
+                    "name": "Qi Wanzhou",
+                    "current_state": "He has stopped trusting his first theory and is now rebuilding the case around the missing diary.",
+                    "knowledge": {
+                      "critical_secrets": ["Knows the diary was moved before dawn"],
+                      "wrong_beliefs": []
+                    }
+                  }
+                ]
+                """
+            ]
+        )
+
+        update_characters(client, "Qi Wanzhou realizes the diary was moved before dawn.", 5, memory)
+
+        char = memory.characters[0]
+        self.assertEqual(char.knowledge.wrong_beliefs, [])
+        self.assertEqual(char.knowledge.critical_secrets, ["Knows the diary was moved before dawn"])
+
     def test_character_context_hides_npc_concealed_intent_but_keeps_immediate_drive(self) -> None:
         characters = [
             Character(

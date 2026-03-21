@@ -4,6 +4,7 @@ from collections.abc import Callable
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.character_context import build_character_context_for_writer
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
@@ -218,6 +219,7 @@ def write_chapter(
     previous_chapter_tail: str = "",
     relevant_context: str = "",
     previous_draft: str = "",
+    logger: AgentTraceLogger | None = None,
 ) -> str:
     system_prompt, user_prompt = build_writer_prompts(
         chapter_num=chapter_num,
@@ -241,4 +243,15 @@ def write_chapter(
         for chunk in stream.text_stream:
             chunks.append(chunk)
             stream_callback(chunk)
-    return "".join(chunks).strip()
+    output_text = "".join(chunks).strip()
+    if logger is not None:
+        logger.log_exchange(
+            agent="writer",
+            stage="write_chapter",
+            model=config.MODEL_FAST,
+            system_prompt=system_prompt,
+            user_content=user_prompt,
+            output_text=output_text,
+            meta={"chapter_num": chapter_num},
+        )
+    return output_text

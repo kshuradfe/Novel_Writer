@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import Any
 
 from backend import config
+from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.character_context import build_relationship_snapshot_for_critic
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
@@ -169,27 +170,39 @@ REVIEW_SCHEMA_HINT = """
 """.strip()
 
 
-def _repair_review_text(client: Any, invalid_text: str) -> str:
+def _repair_review_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
+    system_prompt = (
+        "你是一个 JSON 修复器。"
+        "请把用户提供的审稿结果修复为合法 JSON 对象。"
+        "保留原有语义，不要补充解释，不要使用 Markdown，只输出 JSON。"
+    )
+    user_content = (
+        "请把下面这段审稿输出修复成合法 JSON。\n"
+        f"目标结构：\n{REVIEW_SCHEMA_HINT}\n\n"
+        f"原始内容：\n{strip_code_fences(invalid_text)}"
+    )
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_CRITIC,
-        system=(
-            "你是一个 JSON 修复器。"
-            "请把用户提供的审稿结果修复为合法 JSON 对象。"
-            "保留原有语义，不要补充解释，不要使用 Markdown，只输出 JSON。"
-        ),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": (
-                    "请把下面这段审稿输出修复成合法 JSON。\n"
-                    f"目标结构：\n{REVIEW_SCHEMA_HINT}\n\n"
-                    f"原始内容：\n{strip_code_fences(invalid_text)}"
-                ),
+                "content": user_content,
             }
         ],
     )
-    return response_text(response)
+    output_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="critic",
+            stage="review_repair",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=output_text,
+        )
+    return output_text
 
 
 def critique_chapter(
@@ -200,6 +213,7 @@ def critique_chapter(
     previous_chapter_tail: str = "",
     continuity_brief: str = "",
     review_context: dict[str, Any] | None = None,
+    logger: AgentTraceLogger | None = None,
 ) -> dict[str, Any]:
     pending = memory.get_pending_foreshadows(chapter_num)
     previous = memory.get_previous_chapter_summary(chapter_num)
@@ -209,50 +223,62 @@ def critique_chapter(
     ) or "本章无必须回收的伏笔。"
 
     review_context_text = format_chapter_review_context(review_context or {})
+    system_prompt = CRITIC_SYSTEM_PROMPT.replace("{human_writer_directive}", HUMAN_WRITER_DIRECTIVE)
+    user_content = "\n\n".join(
+        [
+            "故事定位分析：\n" + format_story_analysis_brief(memory.story_analysis),
+            "外部写作研究：\n" + format_craft_research_brief(memory.craft_research),
+            "宏观叙事上下文：\n" + memory.to_macro_context(),
+            "当前人物关系网络（有向）：\n" + relationship_snapshot,
+            "上一章结束状态：\n"
+            + (previous.ending_state if previous and previous.ending_state else "无上一章结束状态。"),
+            "上一章原文收束片段：\n" + (previous_chapter_tail or "无上一章原文片段。"),
+            "本章连续性约束：\n" + (continuity_brief or "无额外连续性约束。"),
+            "跨章节审稿上下文：\n" + (review_context_text or "无跨章节审稿上下文。"),
+            f"本章应回收伏笔：\n{pending_text}",
+            f"请审阅第 {chapter_num} 章正文：\n{chapter_text}",
+            (
+                "如果文本偏离本章大纲，但人物更真实、戏剧效果更强、作品整体势能更高，请允许通过，"
+                "并在 outline_adjustment_note 中给出后续大纲如何顺势调整的建议。"
+            ),
+            (
+                "如果文本存在潜台词、空白、模糊动机或未明说的关系压力，只要情感上成立，"
+                "不要因为“解释不够”而打回。"
+            ),
+            (
+                "如果发现套路化表达、模板比喻、抽象情绪词、修辞过载、环境泛滥、"
+                "震惊词复用、察觉悖论或角色名字混乱，请明确指出并要求改成白描或具体细节。"
+            ),
+        ]
+    )
 
     response = client.messages.create(
         model=config.MODEL_STRONG,
         max_tokens=config.TOKEN_CRITIC,
-        system=CRITIC_SYSTEM_PROMPT.replace("{human_writer_directive}", HUMAN_WRITER_DIRECTIVE),
+        system=system_prompt,
         messages=[
             {
                 "role": "user",
-                "content": "\n\n".join(
-                    [
-                        "故事定位分析：\n" + format_story_analysis_brief(memory.story_analysis),
-                        "外部写作研究：\n" + format_craft_research_brief(memory.craft_research),
-                        "宏观叙事上下文：\n" + memory.to_macro_context(),
-                        "当前人物关系网络（有向）：\n" + relationship_snapshot,
-                        "上一章结束状态：\n"
-                        + (previous.ending_state if previous and previous.ending_state else "无上一章结束状态。"),
-                        "上一章原文收束片段：\n" + (previous_chapter_tail or "无上一章原文片段。"),
-                        "本章连续性约束：\n" + (continuity_brief or "无额外连续性约束。"),
-                        "跨章节审稿上下文：\n" + (review_context_text or "无跨章节审稿上下文。"),
-                        f"本章应回收伏笔：\n{pending_text}",
-                        f"请审阅第 {chapter_num} 章正文：\n{chapter_text}",
-                        (
-                            "如果文本偏离本章大纲，但人物更真实、戏剧效果更强、作品整体势能更高，请允许通过，"
-                            "并在 outline_adjustment_note 中给出后续大纲如何顺势调整的建议。"
-                        ),
-                        (
-                            "如果文本存在潜台词、空白、模糊动机或未明说的关系压力，只要情感上成立，"
-                            "不要因为“解释不够”而打回。"
-                        ),
-                        (
-                            "如果发现套路化表达、模板比喻、抽象情绪词、修辞过载、环境泛滥、"
-                            "震惊词复用、察觉悖论或角色名字混乱，请明确指出并要求改成白描或具体细节。"
-                        ),
-                    ]
-                ),
+                "content": user_content,
             }
         ],
     )
 
     raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="critic",
+            stage="review",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"chapter_num": chapter_num},
+        )
     try:
         return parse_json_block(raw_text)
     except Exception:
-        repaired_text = _repair_review_text(client, raw_text)
+        repaired_text = _repair_review_text(client, raw_text, logger)
         try:
             return parse_json_block(repaired_text)
         except Exception as repair_exc:
