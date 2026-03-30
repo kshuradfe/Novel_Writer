@@ -69,7 +69,8 @@ class AgentTraceLogger:
         }
         with self._lock:
             with self.path.open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(record, ensure_ascii=False) + "\n")
+                handle.write(json.dumps(record, ensure_ascii=False, indent=2))
+                handle.write("\n\n")
 
 
 def build_agent_trace_logger(task_dir: Path) -> AgentTraceLogger:
