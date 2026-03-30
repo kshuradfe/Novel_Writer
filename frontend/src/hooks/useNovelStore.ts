@@ -2,6 +2,7 @@ import { create } from 'zustand'
 
 import type {
   ActivityLogEntry,
+  AgentInvocation,
   AgentPhase,
   Character,
   CompletedChapter,
@@ -41,6 +42,8 @@ interface NovelStore {
   stats: NovelStats
   latestReview: CriticReview | null
   latestSceneEntry: SceneEntry | null
+  agentLogs: Record<string, AgentInvocation[]>
+  isMonitorOpen: boolean
   errorMessage: string | null
   connectionState: ConnectionState
   activityLog: ActivityLogEntry[]
@@ -49,6 +52,7 @@ interface NovelStore {
   setTaskId: (taskId: string | null) => void
   setConnectionState: (connectionState: ConnectionState) => void
   setChapterText: (chapterNum: number, text: string) => void
+  setMonitorOpen: (open: boolean) => void
   setTaskMissing: (message: string) => void
   hydrateFromStatus: (snapshot: TaskStatusSnapshot) => void
   handleSSEEvent: (event: SSEEvent) => void
@@ -88,6 +92,8 @@ const initialState = {
   stats: emptyStats,
   latestReview: null as CriticReview | null,
   latestSceneEntry: null as SceneEntry | null,
+  agentLogs: {} as Record<string, AgentInvocation[]>,
+  isMonitorOpen: false,
   errorMessage: null as string | null,
   connectionState: 'disconnected' as ConnectionState,
   activityLog: [] as ActivityLogEntry[],
@@ -102,6 +108,96 @@ function appendActivity(
   time = new Date().toISOString(),
 ): ActivityLogEntry[] {
   return [...current, { message, type, time }].slice(-12)
+}
+
+const AGENT_NAMES: Record<string, string> = {
+  analysis_start: 'Analyzer',
+  analysis_done: 'Analyzer',
+  research_start: 'Researcher',
+  research_done: 'Researcher',
+  architect_start: 'Architect',
+  architect_done: 'Architect',
+  writing_start: 'Writer',
+  scene_entry_done: 'Writer',
+  critic_start: 'Critic',
+  critic_done: 'Critic',
+  rewriting: 'Writer',
+  chapter_done: 'Writer',
+  novel_complete: 'Completed',
+  error: 'Error',
+}
+
+function trackAgentInvocation(
+  logs: Record<string, AgentInvocation[]>,
+  eventType: string,
+  eventData: Record<string, unknown> | undefined,
+  streamingToken?: string,
+): Record<string, AgentInvocation[]> {
+  const agentName = AGENT_NAMES[eventType]
+  if (!agentName) return logs
+
+  const now = new Date().toISOString()
+  const updated = { ...logs }
+  const current = updated[agentName] ? [...updated[agentName]] : []
+
+  switch (eventType) {
+    case 'analysis_start':
+    case 'research_start':
+    case 'architect_start':
+    case 'writing_start':
+    case 'rewriting':
+    case 'critic_start': {
+      const invocation: AgentInvocation = {
+        id: crypto.randomUUID(),
+        agentName,
+        phase: (eventData as { phase?: AgentPhase } | undefined)?.phase ?? 'idle',
+        status: 'running',
+        startTime: now,
+        output: {},
+      }
+      current.push(invocation)
+      updated[agentName] = current
+      break
+    }
+    case 'scene_entry_done':
+    case 'analysis_done':
+    case 'research_done':
+    case 'architect_done':
+    case 'critic_done':
+    case 'chapter_done':
+    case 'novel_complete': {
+      if (current.length > 0) {
+        const last = { ...current[current.length - 1] }
+        last.status = 'done'
+        last.endTime = now
+        last.output = (eventData as Record<string, unknown>) ?? {}
+        current[current.length - 1] = last
+        updated[agentName] = current
+      }
+      break
+    }
+    case 'writing_token': {
+      if (streamingToken && current.length > 0) {
+        const last = { ...current[current.length - 1] }
+        last.streamingText = (last.streamingText ?? '') + streamingToken
+        current[current.length - 1] = last
+        updated[agentName] = current
+      }
+      break
+    }
+    case 'error': {
+      if (current.length > 0) {
+        const last = { ...current[current.length - 1] }
+        last.status = 'error'
+        last.endTime = now
+        last.errorMessage = (eventData as { message?: string })?.message
+        current[current.length - 1] = last
+        updated[agentName] = current
+      }
+      break
+    }
+  }
+  return updated
 }
 
 function eventMessage(event: SSEEvent): string | null {
@@ -149,6 +245,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
         chapter.chapter_num === chapterNum ? { ...chapter, text } : chapter,
       ),
     })),
+  setMonitorOpen: (open) => set({ isMonitorOpen: open }),
   setTaskMissing: (message) =>
     set(() => ({
       ...initialState,
@@ -201,6 +298,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentAgent: 'Analyzer',
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'analysis_start', {}),
             errorMessage: null,
             updatedAt,
           }
@@ -212,6 +310,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             storyAnalysis: event.data.story_analysis,
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'analysis_done', event.data as Record<string, unknown>),
             updatedAt,
           }
         case 'research_start':
@@ -221,6 +320,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentAgent: 'Researcher',
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'research_start', { phase: 'researching' }),
             updatedAt,
           }
         case 'research_done':
@@ -233,6 +333,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             researchNotesPath: event.data.research_notes_path,
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'research_done', event.data as Record<string, unknown>),
             updatedAt,
           }
         case 'architect_start':
@@ -242,6 +343,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentAgent: 'Architect',
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'architect_start', { phase: 'architecting' }),
             errorMessage: null,
             updatedAt,
           }
@@ -260,6 +362,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
             craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'architect_done', event.data as Record<string, unknown>),
             updatedAt,
           }
         case 'writing_start':
@@ -273,6 +376,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             streamingText: '',
             isStreaming: true,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'writing_start', { phase: 'writing' }),
             updatedAt,
             streamSessionId: state.streamSessionId + 1,
             errorMessage: null,
@@ -281,12 +385,14 @@ export const useNovelStore = create<NovelStore>((set) => ({
           return {
             streamingText: state.streamingText + event.data.token,
             isStreaming: true,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'writing_token', {}, event.data.token),
             updatedAt,
           }
         case 'scene_entry_done':
           return {
             latestSceneEntry: event.data.scene_entry,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'scene_entry_done', event.data as Record<string, unknown>),
             updatedAt,
           }
         case 'critic_start':
@@ -296,6 +402,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentChapter: event.data.chapter,
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'critic_start', { phase: 'critiquing' }),
             isStreaming: false,
             updatedAt,
           }
@@ -306,6 +413,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             statusMessage: message ?? state.statusMessage,
             latestReview: event.data.review,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'critic_done', event.data as Record<string, unknown>),
             isStreaming: false,
             updatedAt,
           }
@@ -316,6 +424,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             currentChapter: event.data.chapter,
             statusMessage: message ?? state.statusMessage,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'rewriting', { phase: 'rewriting' }),
             isStreaming: false,
             updatedAt,
           }
@@ -346,6 +455,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
             craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'chapter_done', event.data as Record<string, unknown>),
             updatedAt,
           }
         }
@@ -361,6 +471,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             storyAnalysis: event.data.story_analysis ?? state.storyAnalysis,
             craftResearch: event.data.craft_research ?? state.craftResearch,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'novel_complete', event.data as Record<string, unknown>),
             updatedAt,
           }
         case 'error':
@@ -372,6 +483,7 @@ export const useNovelStore = create<NovelStore>((set) => ({
             isStreaming: false,
             errorMessage: event.data.message,
             activityLog,
+            agentLogs: trackAgentInvocation(state.agentLogs, 'error', event.data as Record<string, unknown>),
             updatedAt,
           }
         default:

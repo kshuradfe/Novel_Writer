@@ -46,6 +46,18 @@ export interface LiteraryPeak {
   why_it_works: string
 }
 
+export interface AgentInvocation {
+  id: string
+  agentName: string
+  phase: AgentPhase
+  status: 'running' | 'done' | 'error'
+  startTime: string
+  endTime?: string
+  output: Record<string, unknown>
+  streamingText?: string
+  errorMessage?: string
+}
+
 export interface CriticReview {
   pass: boolean
   score: number

@@ -642,6 +642,257 @@ button {
   color: var(--text-ghost);
 }
 
+/* ── Agent Monitor ─────────────────────────────────── */
+.monitor-overlay {
+  position: fixed;
+  inset: 0;
+  background: rgba(15, 14, 12, 0.75);
+  backdrop-filter: blur(4px);
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.monitor-modal {
+  background: var(--bg-elevated);
+  border: 1px solid var(--border-strong);
+  border-radius: 10px;
+  width: min(720px, 90vw);
+  max-height: 80vh;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.6);
+}
+
+.monitor-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.monitor-title {
+  flex: 1;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--gold);
+}
+
+.monitor-close,
+.monitor-back {
+  background: none;
+  border: none;
+  color: var(--text-ghost);
+  cursor: pointer;
+  font-size: 18px;
+  padding: 4px 8px;
+  border-radius: 4px;
+  transition: color 0.15s;
+}
+
+.monitor-close:hover,
+.monitor-back:hover {
+  color: var(--text-secondary);
+}
+
+.monitor-grid {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: 12px;
+  padding: 20px;
+  overflow-y: auto;
+}
+
+.monitor-agent-card {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 16px 12px;
+  cursor: pointer;
+  text-align: left;
+  transition: border-color 0.15s, background 0.15s;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.monitor-agent-card:hover {
+  border-color: var(--border-strong);
+  background: var(--bg-hover);
+}
+
+.monitor-agent-card.running {
+  border-color: var(--gold-dim);
+}
+
+.monitor-agent-name {
+  font-family: var(--font-mono);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.monitor-agent-meta {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.monitor-running-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--gold);
+  display: inline-block;
+  animation: monitor-pulse 1.4s ease-in-out infinite;
+}
+
+@keyframes monitor-pulse {
+  0%, 100% { opacity: 1; transform: scale(1); }
+  50% { opacity: 0.5; transform: scale(0.8); }
+}
+
+.monitor-invoke-count {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-ghost);
+}
+
+.monitor-agent-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+}
+
+/* Detail view */
+.monitor-detail-body {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.monitor-empty {
+  color: var(--text-ghost);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  text-align: center;
+  padding: 32px 0;
+}
+
+.monitor-invocation-item {
+  background: var(--bg-surface);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+
+.monitor-invocation-header {
+  width: 100%;
+  background: none;
+  border: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 14px;
+  cursor: pointer;
+  text-align: left;
+  color: var(--text-secondary);
+  font-size: 12px;
+  transition: background 0.12s;
+}
+
+.monitor-invocation-header:hover {
+  background: var(--bg-hover);
+}
+
+.monitor-invocation-index {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-ghost);
+  min-width: 28px;
+}
+
+.monitor-status-badge {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  padding: 2px 7px;
+  border-radius: 10px;
+  text-transform: uppercase;
+}
+
+.monitor-status-badge.running {
+  background: rgba(201, 165, 90, 0.15);
+  color: var(--gold);
+}
+
+.monitor-status-badge.done {
+  background: rgba(74, 124, 89, 0.15);
+  color: var(--green);
+}
+
+.monitor-status-badge.error {
+  background: rgba(124, 74, 74, 0.2);
+  color: #d47070;
+}
+
+.monitor-invocation-time,
+.monitor-invocation-duration {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-ghost);
+  margin-left: auto;
+}
+
+.monitor-expand-icon {
+  font-size: 9px;
+  color: var(--text-ghost);
+}
+
+.monitor-invocation-content {
+  overflow: hidden;
+  border-top: 1px solid var(--border);
+}
+
+.monitor-error-msg {
+  padding: 10px 14px;
+  font-size: 12px;
+  color: #d47070;
+  background: rgba(124, 74, 74, 0.1);
+  font-family: var(--font-mono);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.monitor-output-text,
+.monitor-output-json {
+  padding: 10px 14px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--text-secondary);
+  line-height: 1.7;
+  overflow-x: auto;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 320px;
+  overflow-y: auto;
+  margin: 0;
+}
+
+.monitor-output-json {
+  background: var(--bg-shell);
+  color: var(--text-secondary);
+}
+
 .paper-card {
   flex: 1;
   background: var(--paper);

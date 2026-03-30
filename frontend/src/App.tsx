@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { CenterPanel } from './components/layout/CenterPanel'
+import { AgentMonitorModal } from './components/monitor/AgentMonitorModal'
 import { RightPanel } from './components/layout/RightPanel'
 import { Sidebar } from './components/layout/Sidebar'
 import { TopBar } from './components/layout/TopBar'
@@ -110,6 +111,7 @@ export default function App() {
           aria-label="Close sidebar"
         />
       )}
+      <AgentMonitorModal />
     </>
   )
 }

@@ -14,6 +14,7 @@ export function TopBar({ onNewStory, onToggleSidebar }: TopBarProps) {
   const currentAgent = useNovelStore((state) => state.currentAgent)
   const stats = useNovelStore((state) => state.stats)
   const totalChapters = useNovelStore((state) => state.totalChapters)
+  const setMonitorOpen = useNovelStore((state) => state.setMonitorOpen)
 
   const progressMax = totalChapters || 1
   const progressValue = stats.completed_chapters
@@ -44,6 +45,9 @@ export function TopBar({ onNewStory, onToggleSidebar }: TopBarProps) {
 
       <div className="topbar-status">
         <AgentStatusDot phase={phase} agent={currentAgent} />
+        <button type="button" className="topbar-btn" onClick={() => setMonitorOpen(true)}>
+          监控台
+        </button>
         <button type="button" className="topbar-btn" onClick={onNewStory}>
           新建
         </button>
