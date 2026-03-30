@@ -10,6 +10,7 @@ import type {
   CriticReview,
   ForeshadowItem,
   NovelStats,
+  SceneEntry,
   SSEEvent,
   StoryAnalysis,
   TaskStatus,
@@ -39,6 +40,7 @@ interface NovelStore {
   researchNotesPath: string | null
   stats: NovelStats
   latestReview: CriticReview | null
+  latestSceneEntry: SceneEntry | null
   errorMessage: string | null
   connectionState: ConnectionState
   activityLog: ActivityLogEntry[]
@@ -85,6 +87,7 @@ const initialState = {
   researchNotesPath: null as string | null,
   stats: emptyStats,
   latestReview: null as CriticReview | null,
+  latestSceneEntry: null as SceneEntry | null,
   errorMessage: null as string | null,
   connectionState: 'disconnected' as ConnectionState,
   activityLog: [] as ActivityLogEntry[],
@@ -117,6 +120,8 @@ function eventMessage(event: SSEEvent): string | null {
       return '蓝图已完成，Writer 即将开始正文创作。'
     case 'writing_start':
       return `Writer 正在撰写第 ${event.data.chapter} 章。`
+    case 'scene_entry_done':
+      return `已为第 ${event.data.chapter} 章生成创作入口。`
     case 'critic_start':
       return `Critic 正在审阅第 ${event.data.chapter} 章。`
     case 'critic_done':
@@ -276,6 +281,12 @@ export const useNovelStore = create<NovelStore>((set) => ({
           return {
             streamingText: state.streamingText + event.data.token,
             isStreaming: true,
+            updatedAt,
+          }
+        case 'scene_entry_done':
+          return {
+            latestSceneEntry: event.data.scene_entry,
+            activityLog,
             updatedAt,
           }
         case 'critic_start':

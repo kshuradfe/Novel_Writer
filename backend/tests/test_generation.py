@@ -142,7 +142,26 @@ class GenerationTests(unittest.TestCase):
         )
 
         client = FakeClient(
-            create_payloads=[analysis, blueprint, critic_fail, critic_pass, character_update, summary],
+            create_payloads=[
+                analysis,
+                blueprint,
+                json.dumps(
+                    {
+                        "opening_sensory_anchor": "抽屉里那块湿软的触感。",
+                        "first_line_candidates": [
+                            "抽屉卡住了。",
+                            "林舟拉开抽屉时，手指碰到了一块软的东西。",
+                            "旧家具的味道先迎上来，然后才是那块湿软的触感。",
+                        ],
+                        "chapter_key_image": "林舟低头看着手中浸透水的旧工牌。",
+                    },
+                    ensure_ascii=False,
+                ),
+                critic_fail,
+                critic_pass,
+                character_update,
+                summary,
+            ],
             stream_payloads=[["初稿段落。"], ["重写后段落，确认工牌属于死者。"]],
         )
 
@@ -202,7 +221,23 @@ class GenerationTests(unittest.TestCase):
         )
 
         client = FakeClient(
-            create_payloads=[critic_pass, character_update, summary],
+            create_payloads=[
+                json.dumps(
+                    {
+                        "opening_sensory_anchor": "苏落雪手指无意识地摩挲着袖口的旧绣纹。",
+                        "first_line_candidates": [
+                            "苏落雪先停了手。",
+                            "遗迹入口的石壁上，苔藓沿着裂缝长成了一条暗线。",
+                            "陈邪的金丹气息还没完全收敛，在两人之间形成了一层看不见的热浪。",
+                        ],
+                        "chapter_key_image": "苏落雪站在遗迹入口，光从她身后透过来，把她的轮廓切成一道暗影。",
+                    },
+                    ensure_ascii=False,
+                ),
+                critic_pass,
+                character_update,
+                summary,
+            ],
             stream_payloads=[["第25章正文。"]],
         )
 

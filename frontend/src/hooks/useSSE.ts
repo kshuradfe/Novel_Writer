@@ -87,6 +87,7 @@ export function useSSE(taskId: string | null) {
         bind('research_done')
         bind('architect_done')
         bind('writing_start')
+        bind('scene_entry_done')
         bind('writing_token')
         bind('critic_start')
         bind('critic_done')

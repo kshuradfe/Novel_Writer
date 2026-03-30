@@ -9,6 +9,7 @@ from backend.agents.character_context import build_character_context_for_writer
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
 from backend.agents.foreshadow import get_instructions
+from backend.agents.style_extractor import format_style_specimens_for_writer
 from backend.memory.store import NovelMemory
 
 
@@ -78,6 +79,18 @@ WRITER_SYSTEM_PROMPT_BASE = """
 
 
 WRITER_USER_PROMPT_TEMPLATE = """
+【场景入口——本章从这里开始】
+在动笔之前，请先感知以下三个入口要素，它们将引导你找到本章最准确的那个"门"：
+
+【感官锚点】
+{scene_opening_anchor}
+
+【候选首句】
+{scene_first_line_candidates}
+
+【章节意象】
+{scene_key_image}
+
 【当前叙事状态】
 {writer_context}
 
@@ -95,6 +108,9 @@ WRITER_USER_PROMPT_TEMPLATE = """
 
 【外部写作研究】
 {craft_research}
+
+【文体标本】
+{style_specimens}
 
 【本章创作任务】
 章节编号：第 {chapter_num} 章
@@ -135,6 +151,7 @@ def build_writer_prompts(
     chapter_num: int,
     memory: NovelMemory,
     style_prompt: str,
+    scene_entry: dict[str, Any] | None = None,
     rewrite_notes: str = "",
     anti_ai_section: str = "",
     continuity_brief: str = "",
@@ -188,7 +205,23 @@ def build_writer_prompts(
         )
 
     user = WRITER_USER_PROMPT_TEMPLATE.format(
+        scene_opening_anchor=(
+            scene_entry.get("opening_sensory_anchor", "")
+            if scene_entry
+            else "（无特定感官入口，由 Writer 自行判断从何处进入）"
+        ),
+        scene_first_line_candidates=(
+            "\n".join(f"- {c}" for c in scene_entry.get("first_line_candidates", []))
+            if scene_entry and scene_entry.get("first_line_candidates")
+            else "（无候选首句，由 Writer 自行判断）"
+        ),
+        scene_key_image=(
+            scene_entry.get("chapter_key_image", "")
+            if scene_entry
+            else "（无特定章节意象）"
+        ),
         writer_context=writer_context,
+        style_specimens=format_style_specimens_for_writer(memory.get_recent_style_samples()),
         continuity_brief=continuity_brief or "本章无额外连续性约束。",
         previous_chapter_tail=previous_chapter_tail or "无上一章原文片段。",
         relevant_context=relevant_context or "无额外历史回调。",
@@ -213,6 +246,7 @@ def write_chapter(
     memory: NovelMemory,
     style_prompt: str,
     stream_callback: Callable[[str], None],
+    scene_entry: dict[str, Any] | None = None,
     rewrite_notes: str = "",
     anti_ai_section: str = "",
     continuity_brief: str = "",
@@ -225,6 +259,7 @@ def write_chapter(
         chapter_num=chapter_num,
         memory=memory,
         style_prompt=style_prompt,
+        scene_entry=scene_entry,
         rewrite_notes=rewrite_notes,
         anti_ai_section=anti_ai_section,
         continuity_brief=continuity_brief,

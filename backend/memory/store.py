@@ -73,6 +73,18 @@ class ChapterSummary:
     hanging_threads: list[str] = field(default_factory=list)
 
 
+@dataclass
+class ChapterStyle:
+    """从单章正文中萃取的文体标本，供后续章节 Writer 参照。"""
+    chapter_num: int
+    rhythm_pattern: str = ""
+    dialogue_samples: list[str] = field(default_factory=list)
+    description_samples: list[str] = field(default_factory=list)
+    character_voice_samples: dict[str, list[str]] = field(default_factory=dict)
+    style_markers: list[str] = field(default_factory=list)
+    best_moment: str = ""
+
+
 def _coerce_list(value: Any) -> list[str]:
     if isinstance(value, list):
         cleaned: list[str] = []
@@ -105,6 +117,7 @@ class NovelMemory:
     foreshadows: list[ForeshadowItem] = field(default_factory=list)
     characters: list[Character] = field(default_factory=list)
     chapters: list[ChapterSummary] = field(default_factory=list)
+    style_samples: list[ChapterStyle] = field(default_factory=list)
     story_analysis: dict[str, Any] | None = None
     craft_research: dict[str, Any] | None = None
     unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
@@ -113,6 +126,18 @@ class NovelMemory:
         self.chapters = [item for item in self.chapters if item.chapter_num != chapter_summary.chapter_num]
         self.chapters.append(chapter_summary)
         self.chapters.sort(key=lambda item: item.chapter_num)
+
+    def add_style_sample(self, style: ChapterStyle) -> None:
+        """Add or replace a style sample for a chapter."""
+        self.style_samples = [item for item in self.style_samples if item.chapter_num != style.chapter_num]
+        self.style_samples.append(style)
+        self.style_samples.sort(key=lambda item: item.chapter_num)
+
+    def get_recent_style_samples(self, limit: int = 3) -> list[ChapterStyle]:
+        """Get the most recent style samples for style injection."""
+        if not self.style_samples:
+            return []
+        return self.style_samples[-limit:]
 
     def get_pending_foreshadows(self, chapter_num: int) -> list[ForeshadowItem]:
         return [
@@ -324,6 +349,7 @@ class NovelMemory:
             "foreshadows": [asdict(item) for item in self.foreshadows],
             "characters": [serialize_character(item) for item in self.characters],
             "chapters": [asdict(item) for item in self.chapters],
+            "style_samples": [asdict(item) for item in self.style_samples],
             "story_analysis": self.story_analysis,
             "craft_research": self.craft_research,
             "unresolved_warnings": {
@@ -386,6 +412,21 @@ class NovelMemory:
         )
 
     @classmethod
+    def _style_sample_from_dict(cls, item: dict[str, Any]) -> ChapterStyle:
+        return ChapterStyle(
+            chapter_num=int(item.get("chapter_num", 0)),
+            rhythm_pattern=str(item.get("rhythm_pattern", "")),
+            dialogue_samples=_coerce_list(item.get("dialogue_samples", [])),
+            description_samples=_coerce_list(item.get("description_samples", [])),
+            character_voice_samples={
+                str(k): _coerce_list(v)
+                for k, v in (item.get("character_voice_samples") or {}).items()
+            },
+            style_markers=_coerce_list(item.get("style_markers", [])),
+            best_moment=str(item.get("best_moment", "")),
+        )
+
+    @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "NovelMemory":
         return cls(
             title=str(payload.get("title", "")),
@@ -410,6 +451,10 @@ class NovelMemory:
                     hanging_threads=_coerce_list(item.get("hanging_threads", [])),
                 )
                 for item in payload.get("chapters", [])
+            ],
+            style_samples=[
+                cls._style_sample_from_dict(item)
+                for item in payload.get("style_samples", [])
             ],
             story_analysis=payload.get("story_analysis"),
             craft_research=payload.get("craft_research"),

@@ -26,12 +26,24 @@ export interface CompletedChapter {
   mood: string
 }
 
+export interface SceneEntry {
+  opening_sensory_anchor: string
+  first_line_candidates: string[]
+  chapter_key_image: string
+}
+
 export interface Issue {
   type: 'character' | 'foreshadow' | 'logic' | 'style' | 'timeline'
   severity: 'minor' | 'major'
   location?: string
   description: string
   suggestion: string
+}
+
+export interface LiteraryPeak {
+  exists: boolean
+  quote: string
+  why_it_works: string
 }
 
 export interface CriticReview {
@@ -42,6 +54,9 @@ export interface CriticReview {
   unresolved_expected?: string[]
   accidental_new_foreshadows?: string[]
   praise?: string
+  literary_peak?: LiteraryPeak
+  literary_rhythm?: boolean
+  character_emergement?: string
 }
 
 export interface NovelStats {
@@ -143,6 +158,7 @@ export type SSEEvent =
       }
     }
   | { type: 'writing_start'; data: { chapter: number; total: number; attempt?: number } }
+  | { type: 'scene_entry_done'; data: { chapter: number; scene_entry: SceneEntry } }
   | { type: 'writing_token'; data: { token: string } }
   | { type: 'critic_start'; data: { chapter: number } }
   | { type: 'critic_done'; data: { review: CriticReview; chapter: number } }

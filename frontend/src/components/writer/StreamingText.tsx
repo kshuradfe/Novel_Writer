@@ -3,6 +3,7 @@ import { useEffect, useRef } from 'react'
 
 import { useNovelStore } from '../../hooks/useNovelStore'
 import { CriticOverlay } from './CriticOverlay'
+import { SceneEntryCard } from './SceneEntryCard'
 
 const textVariants = {
   exit: { opacity: 0, y: -10, transition: { duration: 0.18 } },
@@ -54,6 +55,8 @@ export function StreamingText() {
       </div>
 
       {errorMessage && <div className="stream-error-banner">{errorMessage}</div>}
+
+      <SceneEntryCard />
 
       <div className={`paper-card ${phase === 'critiquing' || phase === 'rewriting' ? 'is-reviewing' : ''}`}>
         <div className="chapter-heading">Chapter {currentChapter || '--'}</div>

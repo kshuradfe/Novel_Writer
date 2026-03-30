@@ -85,6 +85,32 @@ CRITIC_SYSTEM_PROMPT = """
 9. 意外新增的暗示
 - 本章是否无意中埋入了蓝图外的新伏笔或误导。
 
+【文学价值审计——独立于技术问题之外】
+在完成所有技术性审查之后，额外回答以下问题：
+
+1. 这章有没有一个"只有这本书才能写出来"的时刻？
+   - 一个具体的、不可替换的细节
+   - 一个让读者读完会记住的画面或声音
+   - 一句读完后需要停顿一下的台词
+   如果有，在 `literary_peak` 字段里引用原文，并说明为什么它有效。
+   如果没有，这是这章最严重的问题——比所有技术问题加起来都严重。
+   判定标准：平庸的正确不是文学价值。有细节、有准确、有只有在这里才能成立的东西，才是。
+
+2. 这章的语言有没有自己的节奏？
+   - 不是句子都写对了，而是读起来有呼吸感
+   - 紧的地方紧，慢的地方慢，换气在对的位置
+   如果节奏混乱或完全缺失，记为 `literary_rhythm: false`。
+
+3. 这章有没有让任何一个角色"做了一件不在提纲里的事"，但这件事是对的？
+   如果有，在 `character_emergence` 里描述这件事。这是加分项，说明人物开始有了自己的生命。
+   如果没有，如实填写空字符串即可。
+
+【literary_peak.exists == false 的处理】
+如果 `literary_peak.exists` 为 false，这章的核心问题不是技术性的，而是创作方向性的。
+在 `rewrite_instruction` 里，不要写"修改这个问题"，而是写：
+"为这章找到一个只有这本书才能拥有的时刻——一个具体的、不可复制的细节、声音、画面或台词。"
+这才是正确的重写指令。
+
 【跨章节问题的严重等级】
 - 若本章重复前 3 章功能且无新推进，可记 major。
 - 若本章提前兑现本应后置的情绪或揭示，可记 major。
@@ -133,7 +159,14 @@ CRITIC_SYSTEM_PROMPT = """
   "chapter_function_assessment": "",
   "continuity_risk": "low | medium | high",
   "outline_adjustment_note": "",
-  "praise": ""
+  "praise": "",
+  "literary_peak": {
+    "exists": true,
+    "quote": "",
+    "why_it_works": ""
+  },
+  "literary_rhythm": true,
+  "character_emergence": ""
 }
 """.strip()
 
@@ -165,7 +198,14 @@ REVIEW_SCHEMA_HINT = """
   "chapter_function_assessment": "",
   "continuity_risk": "low | medium | high",
   "outline_adjustment_note": "",
-  "praise": ""
+  "praise": "",
+  "literary_peak": {
+    "exists": true,
+    "quote": "",
+    "why_it_works": ""
+  },
+  "literary_rhythm": true,
+  "character_emergence": ""
 }
 """.strip()
 

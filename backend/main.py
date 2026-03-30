@@ -24,6 +24,8 @@ from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
 from backend.agents.outline_adjuster import adjust_future_outline
 from backend.agents.review_context import build_chapter_review_context
+from backend.agents.scene_entry import generate_scene_entry
+from backend.agents.style_extractor import extract_chapter_style
 from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
 from backend.agents.writer import write_chapter
@@ -124,6 +126,15 @@ def _is_cross_chapter_issue(issue: dict[str, Any]) -> bool:
 
 def _rewrite_notes(review: dict[str, Any]) -> str:
     lines: list[str] = []
+
+    # Literary peak missing: this is a direction-level problem, not a technical one
+    literary_peak = review.get("literary_peak") or {}
+    if not literary_peak.get("exists", True):
+        lines.append(
+            "[literary] 这章没有一个只有这本书才能写出来的时刻。"
+            "请为这章找到一个具体的、不可复制的细节、画面、声音或台词——"
+            "读者读完会记住的那个东西。"
+        )
 
     outline_adjustment_note = str(review.get("outline_adjustment_note", "")).strip()
     if outline_adjustment_note:
@@ -343,6 +354,7 @@ def generate_novel(
             rewrite_notes = ""
             anti_ai_section = ""
             previous_draft = ""
+            scene_entry = None
             for attempt in range(config.MAX_CRITIC_RETRIES + 1):
                 outline = memory.get_outline_for_chapter(chapter_num) or {}
                 pov_name = str(outline.get("pov", "")).strip()
@@ -384,11 +396,34 @@ def generate_novel(
                     "writing_start",
                     {"chapter": chapter_num, "total": total_chapters, "attempt": attempt + 1},
                 )
+
+                # Generate scene entry once per chapter (on first attempt)
+                if scene_entry is None:
+                    try:
+                        previous_chapter_text = None
+                        if chapter_num > 1:
+                            try:
+                                previous_chapter_text = task_manager.read_chapter_text(task_id, chapter_num - 1)
+                            except FileNotFoundError:
+                                previous_chapter_text = None
+                        scene_entry = generate_scene_entry(
+                            client=client,
+                            chapter_num=chapter_num,
+                            memory=memory,
+                            chapter_text=previous_chapter_text,
+                            logger=logger,
+                        )
+                        task_manager.emit(task_id, "scene_entry_done", {"chapter": chapter_num, "scene_entry": scene_entry})
+                    except Exception:
+                        # Non-fatal: scene_entry is optional
+                        scene_entry = None
+
                 chapter_text = write_chapter(
                     client=client,
                     chapter_num=chapter_num,
                     memory=memory,
                     style_prompt=style_prompt,
+                    scene_entry=scene_entry,
                     stream_callback=lambda token, task_id=task_id: task_manager.emit(
                         task_id, "writing_token", {"token": token}
                     ),
@@ -450,6 +485,20 @@ def generate_novel(
                         logger=logger,
                     )
                     task_manager.save_chapter_text(task_id, chapter_num, chapter_text)
+
+                    # Extract style samples from the finalized chapter text (eager extraction)
+                    try:
+                        chapter_style = extract_chapter_style(
+                            client=client,
+                            chapter_num=chapter_num,
+                            chapter_text=chapter_text,
+                            logger=logger,
+                        )
+                        memory.add_style_sample(chapter_style)
+                    except Exception:
+                        # Non-fatal: style extraction is best-effort
+                        pass
+
                     task_manager.persist_memory(task_id, memory)
                     vector_store.add_chapter(chapter_num, chapter_text)
 

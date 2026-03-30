@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": [
+      "Read(//g/Eason''''''''s document/Novel_Writer/**)",
+      "Bash(python -m pytest tests/ -x -q --tb=short)",
+      "Bash(python -m pytest tests/test_generation.py -x -q --tb=short)",
+      "Bash(npx tsc:*)",
+      "Bash(npx vite:*)",
+      "Bash(curl -s http://localhost:8000/api/status/test)",
+      "Bash(curl -s http://localhost:5173)"
+    ]
+  }
+}
