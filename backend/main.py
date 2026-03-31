@@ -28,6 +28,7 @@ from backend.agents.scene_entry import generate_scene_entry
 from backend.agents.style_extractor import extract_chapter_style
 from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
+from backend.agents.refine import refine_chapter
 from backend.agents.writer import write_chapter
 from backend.memory.store import NovelMemory
 from backend.memory.vector_store import build_vector_store
@@ -418,23 +419,62 @@ def generate_novel(
                         # Non-fatal: scene_entry is optional
                         scene_entry = None
 
-                chapter_text = write_chapter(
-                    client=client,
-                    chapter_num=chapter_num,
-                    memory=memory,
-                    style_prompt=style_prompt,
-                    scene_entry=scene_entry,
-                    stream_callback=lambda token, task_id=task_id: task_manager.emit(
-                        task_id, "writing_token", {"token": token}
-                    ),
-                    rewrite_notes=rewrite_notes,
-                    anti_ai_section=anti_ai_section,
-                    continuity_brief=continuity_text,
-                    previous_chapter_tail=previous_tail,
-                    relevant_context=relevant_context_text,
-                    previous_draft=previous_draft if attempt > 0 else "",
-                    logger=logger,
-                )
+                if attempt == 0:
+                    # Fresh write by Writer
+                    chapter_text = write_chapter(
+                        client=client,
+                        chapter_num=chapter_num,
+                        memory=memory,
+                        style_prompt=style_prompt,
+                        scene_entry=scene_entry,
+                        stream_callback=lambda token, task_id=task_id: task_manager.emit(
+                            task_id, "writing_token", {"token": token}
+                        ),
+                        rewrite_notes=rewrite_notes,
+                        anti_ai_section=anti_ai_section,
+                        continuity_brief=continuity_text,
+                        previous_chapter_tail=previous_tail,
+                        relevant_context=relevant_context_text,
+                        previous_draft="",
+                        logger=logger,
+                    )
+                else:
+                    # Refinement by RefineAgent - surgical edits only
+                    refine_result = refine_chapter(
+                        client=client,
+                        chapter_num=chapter_num,
+                        memory=memory,
+                        previous_draft=previous_draft,
+                        rewrite_notes=rewrite_notes,
+                        anti_ai_section=anti_ai_section,
+                        stream_callback=lambda token, task_id=task_id: task_manager.emit(
+                            task_id, "writing_token", {"token": token}
+                        ),
+                        logger=logger,
+                    )
+                    chapter_text = refine_result["refined_text"]
+
+                    # If RefineAgent made no edits and this is the first refine attempt,
+                    # it means the problem is direction-level (not text-level) -
+                    # fall back to full rewrite via Writer
+                    if refine_result.get("edits_count", 0) == 0 and attempt == 1:
+                        chapter_text = write_chapter(
+                            client=client,
+                            chapter_num=chapter_num,
+                            memory=memory,
+                            style_prompt=style_prompt,
+                            scene_entry=scene_entry,
+                            stream_callback=lambda token, task_id=task_id: task_manager.emit(
+                                task_id, "writing_token", {"token": token}
+                            ),
+                            rewrite_notes=rewrite_notes,
+                            anti_ai_section=anti_ai_section,
+                            continuity_brief=continuity_text,
+                            previous_chapter_tail=previous_tail,
+                            relevant_context=relevant_context_text,
+                            previous_draft=previous_draft,
+                            logger=logger,
+                        )
 
                 task_manager.emit(task_id, "critic_start", {"chapter": chapter_num})
                 review = critique_chapter(

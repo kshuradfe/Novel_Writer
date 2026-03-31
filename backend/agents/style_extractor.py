@@ -31,17 +31,17 @@ STYLE_EXTRACTOR_SYSTEM_PROMPT = """
 你是一位文体编辑，负责从已完成的小说章节中萃取这本书独有的语言基因。
 
 【任务】
-阅读本章正文，提取能代表本章文体特征的的实际文本标本。这些标本将提供给后续章节的 Writer 作为写作参照。
+阅读本章正文，提取能代表本章文体特征的实际文本标本。这些标本将提供给后续章节的 Writer 作为写作参照。
 
 【提取要求】
 
 1. 对话腔调标本（dialogue_samples）
-选取3-5个最有代表性的对话句子，必须是原文摘录。
+选取2个最有代表性的对话句子，必须是原文摘录。
 优先选：带有角色说话癖好的、有潜台词的、不寻常句式的。
 禁止概括或转述，必须是原文。
 
 2. 描写方式标本（description_samples）
-选取3-5个最有代表性的环境或动作描写句，必须是原文。
+选取2个最有代表性的环境或动作描写句，必须是原文。
 优先选：有感官细节的、有画面感的、有独特观察角度的。
 禁止概括，必须是原文。
 
@@ -53,16 +53,15 @@ STYLE_EXTRACTOR_SYSTEM_PROMPT = """
 注意：这是描述，不是规定风格。
 
 4. 人物声音标本（character_voice_samples）
-按角色名记录，每个角色列出2-3个属于这个角色特有的说话/反应方式。
-如果有角色在特定情绪下的语言模式变化，也要记录。
+按角色名记录，每个角色列出2个属于这个角色特有的说话/反应方式。
 格式：{{"角色名": ["原文句子1", "原文句子2"]}}
 
 5. 文体标记词（style_markers）
-列出本章反复出现的词/短语/句式结构（3-8个）。
+列出本章反复出现的词/短语/句式结构（3-5个）。
 这些是这个作者/这本书在写作时无意识地反复使用的语言习惯。
 
 6. 最成功时刻（best_moment）
-摘录本章中你认为最有文学效果的一段（几句话），必须是原文。
+摘录本章中你认为最有文学效果的一段（1-2句话），必须是原文。
 这一段的标准：读完后有东西留下来——不是信息，是感觉。
 
 【输出格式】
@@ -212,7 +211,7 @@ def extract_chapter_style(
 
 def format_style_specimens_for_writer(
     recent_styles: list[ChapterStyle],
-    max_chapters: int = 3,
+    max_chapters: int = 2,
 ) -> str:
     """
     Format recent ChapterStyle specimens into a prose block for the Writer prompt.
@@ -232,23 +231,18 @@ def format_style_specimens_for_writer(
 
         if style.dialogue_samples:
             blocks.append("对话腔调标本：")
-            for sample in style.dialogue_samples:
+            for sample in style.dialogue_samples[:2]:
                 blocks.append(f"  「{sample}」")
 
         if style.description_samples:
             blocks.append("描写方式标本：")
-            for sample in style.description_samples:
+            for sample in style.description_samples[:2]:
                 blocks.append(f"  「{sample}」")
 
-        if style.character_voice_samples:
-            blocks.append("人物声音标本：")
-            for name, samples in style.character_voice_samples.items():
-                blocks.append(f"  [{name}]")
-                for sample in samples:
-                    blocks.append(f"    「{sample}」")
+        # 注意：character_voice_samples 不展示给 Writer，噪声太大，保留用于分析即可
 
         if style.best_moment:
             blocks.append(f"本章最成功时刻：")
-            blocks.append(f"  「{style.best_moment}」")
+            blocks.append(f"  「{style.best_moment[:200]}」")
 
     return "\n".join(blocks)

@@ -82,7 +82,7 @@ class ContinuityTests(unittest.TestCase):
 
         self.assertIn("Previous chapter unresolved major issue", user_prompt)
         self.assertIn("Character context:", user_prompt)
-        self.assertIn("Theme: Cost and choice", user_prompt)
+        self.assertIn("上一章原文收束片段", user_prompt)
         self.assertIn("每章", system_prompt)
 
     def test_vector_context_turns_on_for_long_projects(self) -> None:

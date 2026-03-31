@@ -80,7 +80,7 @@ WRITER_SYSTEM_PROMPT_BASE = """
 
 WRITER_USER_PROMPT_TEMPLATE = """
 【场景入口——本章从这里开始】
-在动笔之前，请先感知以下三个入口要素，它们将引导你找到本章最准确的那个"门"：
+在动笔之前，请先感知以下三个入口要素，它们将引导你找到本章最准确的那个”门”：
 
 【感官锚点】
 {scene_opening_anchor}
@@ -91,8 +91,9 @@ WRITER_USER_PROMPT_TEMPLATE = """
 【章节意象】
 {scene_key_image}
 
-【当前叙事状态】
-{writer_context}
+【人物状态】
+Character context:
+{character_context}
 
 【章节连续性约束】
 {continuity_brief}
@@ -103,14 +104,11 @@ WRITER_USER_PROMPT_TEMPLATE = """
 【长程历史回调】
 {relevant_context}
 
-【故事定位分析】
-{story_analysis}
-
-【外部写作研究】
-{craft_research}
-
 【文体标本】
 {style_specimens}
+
+【伏笔执行指令】
+{foreshadow_instructions}
 
 【本章创作任务】
 章节编号：第 {chapter_num} 章
@@ -120,9 +118,6 @@ WRITER_USER_PROMPT_TEMPLATE = """
 本章基调：{chapter_mood}
 本章功能：{chapter_function}
 本作类型：{genre}
-
-【伏笔执行指令】
-{foreshadow_instructions}
 
 【信息节奏控制】
 根据本作品的类型（{genre}）和当前章节功能（{chapter_function}），严格控制本章的信息投放量：
@@ -134,7 +129,7 @@ WRITER_USER_PROMPT_TEMPLATE = """
 
 所有章节：
 - 如果你注意到自己在一段文字里向读者传递了超过一个新信息，删掉其中较次要的那个。
-- “心跳漏了一拍”“愣住了”“心里咯噔一下”这类表示震惊的情绪动词，全书最多使用 3 次，本章最多使用 1 次。如果已经用过，就改为具体的身体反应、动作、节奏停顿或错误注意力。
+- “心跳漏了一拍””愣住了””心里咯噔一下”这类表示震惊的情绪动词，全书最多使用 3 次，本章最多使用 1 次。如果已经用过，就改为具体的身体反应、动作、节奏停顿或错误注意力。
 
 【创作前的思考清单】（内化于心，不要输出）
 □ 本章从哪个时间点、哪个人物视角切入？
@@ -167,14 +162,6 @@ def build_writer_prompts(
         pov_name=pov_name,
         visible_names=None,
     )
-    writer_context = "\n\n".join(
-        section
-        for section in (
-            memory.to_macro_context(),
-            "Character context:\n" + character_context,
-        )
-        if section.strip()
-    )
 
     system = WRITER_SYSTEM_PROMPT_BASE.format(
         MIN_WORDS=config.MIN_CHAPTER_WORDS,
@@ -188,19 +175,12 @@ def build_writer_prompts(
     if anti_ai_section or rewrite_notes:
         system += "\n\n【本次重写的针对性修改要求】"
 
-    if rewrite_notes and previous_draft:
-        system += (
-            "\n\n【修改模式】你现在是在修改一篇已有的稿子，不是从零创作。"
-            "请外科手术式地解决下列问题，保留原稿中已经成立的场景、段落和节奏。\n\n"
-            f"【上一稿原文】\n{previous_draft.strip()}"
-        )
-
     if anti_ai_section:
         system += f"\n{anti_ai_section.strip()}"
 
     if rewrite_notes:
         system += (
-            "\nCritic 发现了以下问题，请在重写时优先解决，同时保留原稿中的优点：\n"
+            "\nCritic 发现了以下问题，请在重写时优先解决：\n"
             f"{rewrite_notes}"
         )
 
@@ -220,13 +200,11 @@ def build_writer_prompts(
             if scene_entry
             else "（无特定章节意象）"
         ),
-        writer_context=writer_context,
+        character_context=character_context,
         style_specimens=format_style_specimens_for_writer(memory.get_recent_style_samples()),
         continuity_brief=continuity_brief or "本章无额外连续性约束。",
         previous_chapter_tail=previous_chapter_tail or "无上一章原文片段。",
         relevant_context=relevant_context or "无额外历史回调。",
-        story_analysis=format_story_analysis_brief(memory.story_analysis),
-        craft_research=format_craft_research_brief(memory.craft_research),
         chapter_num=chapter_num,
         chapter_title=outline.get("title", f"第{chapter_num}章"),
         chapter_goal=outline.get("goal", ""),

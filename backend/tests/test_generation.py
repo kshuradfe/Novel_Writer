@@ -141,6 +141,22 @@ class GenerationTests(unittest.TestCase):
             ensure_ascii=False,
         )
 
+        # RefineAgent returns JSON with edits for surgical modifications
+        refine_result = json.dumps(
+            {
+                "edits": [
+                    {
+                        "operation": "replace",
+                        "location": "第1段",
+                        "original_snippet": "初稿段落。",
+                        "new_text": "重写后段落，确认工牌属于死者。",
+                        "reason": "需要明确工牌与死者的关系",
+                    }
+                ],
+                "summary": "本次修改了1处：替换第1段以明确工牌归属。",
+            },
+            ensure_ascii=False,
+        )
         client = FakeClient(
             create_payloads=[
                 analysis,
@@ -162,20 +178,27 @@ class GenerationTests(unittest.TestCase):
                 character_update,
                 summary,
             ],
-            stream_payloads=[["初稿段落。"], ["重写后段落，确认工牌属于死者。"]],
+            # stream_payloads: [write attempt 0, refine attempt 1, write fallback, refine attempt 2]
+            stream_payloads=[
+                ["初稿段落。"],
+                [refine_result],  # RefineAgent returns JSON edits
+                ["确认工牌属于死者。"],  # fallback write result
+                ["第二次重写后段落。"],
+            ],
         )
 
         with tempfile.TemporaryDirectory() as tempdir:
             manager = TaskManager(output_root=Path(tempdir))
             task_id = manager.create_task("一个记者回乡调查旧案。", 1, "")
-            generate_novel(
-                task_manager=manager,
-                task_id=task_id,
-                premise="一个记者回乡调查旧案。",
-                num_chapters=1,
-                llm_client=client,
-                web_research_enabled=False,
-            )
+            with patch("backend.main.config.MAX_CRITIC_RETRIES", 1):
+                generate_novel(
+                    task_manager=manager,
+                    task_id=task_id,
+                    premise="一个记者回乡调查旧案。",
+                    num_chapters=1,
+                    llm_client=client,
+                    web_research_enabled=False,
+                )
 
             snapshot = manager.get_snapshot(task_id)
             self.assertEqual(snapshot["status"], "done")

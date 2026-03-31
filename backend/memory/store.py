@@ -246,17 +246,9 @@ class NovelMemory:
 
         sections.append("Recent chapters:\n" + self.get_recent_context())
 
-        previous = self.chapters[-1] if self.chapters else None
-        current_chapter_num = (previous.chapter_num + 1) if previous else 1
+        current_chapter_num = (self.chapters[-1].chapter_num + 1) if self.chapters else 1
         current_outline = self.get_outline_for_chapter(current_chapter_num) or {}
         current_function = str(current_outline.get("chapter_function", "")).strip()
-        if previous:
-            if previous.ending_state:
-                sections.append("Previous chapter ending state:\n" + previous.ending_state)
-            if previous.continuity_flags:
-                sections.append(_join_lines(previous.continuity_flags, "Continuity facts that must carry forward:"))
-            if previous.hanging_threads:
-                sections.append(_join_lines(previous.hanging_threads, "Unresolved hanging threads:"))
 
         pending_resolutions = self.get_pending_foreshadows(current_chapter_num)
         is_endgame = current_chapter_num >= len(self.outline) - 1 or current_function in {"reveal", "aftermath"}
