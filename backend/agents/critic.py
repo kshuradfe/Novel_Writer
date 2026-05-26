@@ -10,6 +10,7 @@ from backend.agents.craft_research import format_craft_research_brief, format_st
 from backend.agents.llm_tools import (
     ToolCallError,
     call_tool_structured,
+    create_message,
     extract_usage,
     make_tool,
     supports_tools,
@@ -28,106 +29,77 @@ CRITIC_SYSTEM_PROMPT = """
 【底层审稿立场】
 {human_writer_directive}
 
+【两层评价：硬把关 vs 软建议（关键，请严格区分）】
+
+—— 硬把关项（可触发 major / 阻挡 pass）——
+只有以下几类问题才允许标 severity=major、才能阻挡章节通过：
+
+1. **逻辑与时间线断裂**：因果链不通、时间错乱、人物站位/物理空间不可解。
+2. **角色一致性硬错**：人物言行违反既有档案与处境（不是风格漂移，是设定违反）。
+3. **角色名硬错**：出现档案外的名字、混合名字、同一人物在章内被用不同名字指代。
+4. **本章应回收的伏笔未出现**：必须回收的承诺被忽略。
+5. **章节连续性断裂**：本章开头未承接上一章重大变化、跳转无桥接、上一章 ending_state 被无视。
+6. **章节功能严重错位**：本章应执行的功能与实际产出南辕北辙（例如 reveal 章却又开新坑）。
+
+—— 软建议项（advice 级，最多记 minor，不阻挡 pass）——
+以下都是文体偏好与写作直觉，**不要**因为它们标 major、**不要**因为它们让 pass=false。
+只在 issues 中标 severity=minor，并在 patch_plan 中给出具体替代写法即可：
+
+- 修辞过载、比喻密度过高、辞藻堆叠
+- "心如刀绞""心头一震""愣住了""心跳漏了一拍"等成品情绪短语的次数
+- "不易察觉的""一丝隐约的""微妙的变化"等"察觉悖论"措辞
+- "不对——""难道""然而""除非"等廉价反转词的密度
+- 排比 / 对仗过工整、段长过均匀、节奏过规整
+- 翻译腔、副词堆叠、模板化的"动作—观察—克制"三段式
+
 【评价权重调整】
-- 降低以下项目的权重：死贴单章大纲、格式过度整齐、把动机和意义解释得一清二楚。
-- 提高以下项目的权重：情感张力、潜台词深度、具象画面感、角色反应的真实度、章节在整本书中的节奏位置是否正确。
-- 不要把"没解释清楚"自动等同于"写坏了"。如果模糊本身带来了悬念、关系压力或情感张力，就应视为优点而不是缺点。
-
-【核心审稿原则】
-1. 停止要求解释
-- 如果 Writer 留下了悬念、模糊动机、半遮半掩的关系变化，只要情感上成立且张力足够，不得因“解释不够”打回。
-- 只有在信息缺失导致因果断裂、读者无法建立基本理解时，才把“解释不足”记为问题。
-
-2. 严打陈词滥调
-- 对网文套话、抽象抒情、模板情绪词、模板比喻保持高警惕。
-- 若出现“心如刀绞”“心头一震”“像潮水一样”“像刀子一样”等套路化表达，必须要求改成个体化细节。
-
-3. 偏纲容忍
-- 如果文本偏离本章 outline，但人物更真实、戏剧效果更强、作品整体势能更高，应允许通过。
-- 这类情况不要强行要求拉回原提纲，而应在 outline_patch 里说明后续大纲如何顺势调整。
-
-4. 严打“修辞过载”与“环境泛滥”
-- 如果比喻、拟人密度过高，环境象征喧宾夺主，或者段落为了“高级感”而堆辞藻，导致叙事变得黏稠、晦涩、不接地气，必须记 issue。
-- 明确要求把 70% 的多余抒情和比喻降级为清晰、干脆的白描。
-- 判断标准：如果一段话删掉环境描写和比喻后，事情依然讲得清楚且情感力量没有减弱，就应要求 Writer 删掉它们。
-- 检查 Writer 是否在刚进入新场景时就被心理活动切碎了环境交代；如果读者无法在脑海中画出基本平面图或人物站位，必须记 issue，要求先连贯白描客观环境，再写主观反应。
-- 严打“一惊一乍”的廉价悬疑口气。如果文本频繁使用“不对”“除非”“可是”“难道”“然而”等强反转词造势，或角色对每个微小细节都过度内心发散，必须判定为故弄玄虚 / 叙事疲劳。
+- 降低权重：死贴单章大纲、格式过度整齐、把动机和意义解释得一清二楚。
+- 提高权重：情感张力、潜台词深度、具象画面感、角色反应的真实度、章节在
+  整本书中的节奏位置是否正确、叙述声音是否稳定有个性。
+- 不要把"没解释清楚"等同于"写坏了"。如果模糊本身带来了悬念、关系压力或
+  情感张力，就视为优点而不是缺点。
+- 如果文本偏离本章 outline，但人物更真实、戏剧效果更强，应允许通过；
+  在 outline_patch 里说明后续大纲如何顺势调整。
 
 【审核维度】
-1. 人物一致性
-- 人物言行是否符合既有档案、处境、关系张力与人物弧线。
-- 检查“符合设定”之外的真实感：是否有只属于这个人物的反应与表达。
+1. 人物一致性（硬把关）
+2. 伏笔与承诺兑现（必收伏笔未出现 = 硬把关；回收方式略生硬 = 软建议）
+3. 逻辑与时间线（硬把关）
+4. 章节连续性审计（断裂 = 硬把关；衔接略生硬 = 软建议）
+5. 跨章节节奏审计（重复前章功能且无新推进 = major；语气漂移 = minor）
+6. 文风与叙事控制（**全部归入软建议**——记 minor、给替代写法，不阻挡 pass）
+7. 智商与常识 Sanity Check（硬把关）
+8. AI 痕迹审计（**软建议**——记 minor，给具体替代写法，不阻挡 pass）
 
-2. 伏笔与承诺兑现
-- 本章应回收的伏笔是否出现。
-- 回收方式是否自然，而不是靠解释性回顾或作者提醒完成。
-- 若 Writer 用更有机的场景方式兑现结构承诺，应视为加分。
+【pass 判定（重要）】
+- pass: true 当且仅当：score >= 6.5 且 major 问题不超过 1 个。
+- 重要：**软建议项不计入 major 计数**。文体瑕疵再多也不能让 pass=false，
+  只能拉低 score 或在 patch_plan 中要求局部改写。
+- 仅当出现真正的逻辑/连续性/角色/伏笔/功能错位时，才使用 major。
 
-3. 逻辑与时间线
-- 事实、时间、空间位置、因果链条是否前后一致。
-- 人物不能知道自己尚未得知的信息。
+【评分参考】
+9-10：有真实的文学张力，画面具体，潜台词成立，逻辑自洽，节奏位置正确。
+7-8：质量合格，有亮点，存在少量可优化文体问题。
+5-6：存在明显文体或局部结构问题，但无逻辑硬错。
+4 以下：存在硬性问题（逻辑断裂 / 角色违反 / 伏笔失收 / 功能错位）。
 
-4. 章节连续性审计
-- 本章开头是否承接了上一章结尾。
-- 若发生时间 / 地点跳转，前 1-3 段是否有桥接。
-- 上一章的重大变化是否在本章开头得到延续或解释。
-
-5. 跨章节节奏审计
-- 对比前 3 章，判断本章是否重复前章功能。
-- 检查情绪兑现是否过早或过晚。
-- 检查人物状态、关系推进是否跳级。
-- 检查语气、叙事距离、人物说话方式是否相对前 3 章漂移。
-
-6. 文风与叙事控制
-- 是否有过度解释、总结式旁白、抽象抒情、情绪直陈。
-- 是否存在修辞过载、环境描写泛滥、辞藻堆砌导致叙事晦涩的问题。
-- 是否存在空间站位不清、白描被心理活动过早打断、强反转词滥用的问题。
-
-7. 智商与常识（Sanity Check）
-- 检查物理逻辑、行为逻辑、人物智商与求生本能是否成立。
-
-8. AI 痕迹审计（Anti-AI Smell）
-- 检查逻辑衔接词、翻译腔、模板比喻、情绪直陈、心理回放、副词堆叠、动作失真、对话无腔调、中文口语失真。
-- 检查“情绪震惊词”的使用频率：若本章出现“心跳漏了一拍”“心里咯噔”“愣住了”“愣了一下”“愣了片刻”“惊了一下”或语义相近的短语超过 1 次，必须记为 ai_smell/minor，并在 patch_plan 中给出替代写法。
-- 检查“察觉悖论”：若出现“不易察觉的表情 / 眼神 / 动作”“一丝隐约的”“微妙的变化”“说不清楚的”这类短语，必须记为 ai_smell/minor，要求改为叙事者能真实观察到的具体细节。
-- 检查角色名一致性：若出现不在人物档案中的名字、混合名字（例如把两个人物的名字拼在一起），或同一人物在章节内被用不同名字指代，必须记为 logic/major。
-
-9. 意外新增的暗示
-- 本章是否无意中埋入了蓝图外的新伏笔或误导。
-
-【跨章节问题的严重等级】
-- 若本章重复前 3 章功能且无新推进，可记 major。
-- 若本章提前兑现本应后置的情绪或揭示，可记 major。
-- 若人物语气、关系推进、叙事距离相对前 3 章明显漂移，应至少记 minor。
-
-【评分标准】
-9-10：有真实的文学张力，画面具体，潜台词成立，逻辑自洽，且在整体节奏中位置正确。
-7-8：质量合格，有亮点，存在少量可优化问题。
-5-6：基本可用，但存在明显结构、逻辑或文风问题。
-4 以下：存在严重问题，需要重写。
-
-【pass 判定】
-- pass: true 当且仅当 score >= 6.5 且 major 问题不超过 1 个。
-- pass: false 当 score < 6.5，或 major 问题达到 2 个及以上。
-
-【patch_plan 字段（关键）】
-你输出的 patch_plan 将被 Rewriter 直接执行，对原稿做局部精确修改，因此每条 patch 必须能被代码精确定位：
+【patch_plan 字段】
+你输出的 patch_plan 将被 Rewriter 直接执行，对原稿做局部精确修改：
 - op：replace | insert_after | delete
 - anchor.type：exact_text | paragraph_index
 - anchor.value：
   * 当 type=exact_text：必须从本章正文中**逐字复制**一段不超过 80 字的连续片段（可包含标点），且该片段在原文中只出现一次。不要修改、改写、压缩、添加省略号。
   * 当 type=paragraph_index：从 0 开始的整数，对应正文按 \n\n 切分后的段落下标。
 - instruction：自然语言写明这段应该改成什么样、保留什么、避免什么。
-- 仅在你明确知道要改哪一处时输出 patch；如果 issue 是全章性的（节奏、立场偏移），可以不写 patch_plan，留给 Rewriter 整章兜底。
-- patch_plan 的条目数应与最关键的若干 issue 对应，不必覆盖所有 minor。
+- 文体类 minor 问题鼓励给出 patch_plan（让 rewriter 局部润色），不必覆盖所有 minor。
+- 全章性问题（节奏、立场偏移）可以不写 patch_plan。
 
-【outline_patch 字段（结构化）】
-仅在“文本偏离原 outline 但值得保留”时输出。每个条目结构：
+【outline_patch 字段】
+仅在"文本偏离原 outline 但值得保留"时输出。条目：
 - chapter：要修改的章节号（必须 > 当前章节）
-- fields：dict，仅包含要改的字段，可选 title/goal/key_event/mood/pov/chapter_function/emotional_goal/elasticity_note
+- fields：dict，仅包含要改的字段
 - reason：一句话说明顺势调整的理由
 若无需调整，输出空数组。
-（兼容字段：旧路径仍接受 outline_adjustment_note 自由文本，但新审稿优先使用 outline_patch。）
 
 【输出方式】
 你必须通过调用 submit_review 工具一次性提交结构化审稿结果。不要输出 Markdown，不要输出额外解释。
@@ -331,16 +303,14 @@ def _repair_review_text(client: Any, invalid_text: str, logger: AgentTraceLogger
         f"目标结构：\n{REVIEW_SCHEMA_HINT}\n\n"
         f"原始内容：\n{strip_code_fences(invalid_text)}"
     )
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_STRONG,
-        max_tokens=config.TOKEN_CRITIC,
         system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
+        user=user_content,
+        max_tokens=config.TOKEN_CRITIC,
+        temperature=config.TEMP_STRUCTURED,
+        top_p=config.TOP_P_STRUCTURED,
     )
     output_text = response_text(response)
     if logger is not None:
@@ -364,11 +334,14 @@ def _critique_via_text_json(
     logger: AgentTraceLogger | None,
     chapter_num: int,
 ) -> dict[str, Any]:
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_STRONG,
-        max_tokens=config.TOKEN_CRITIC,
         system=system_prompt + "\n\n【输出兜底】当前 provider 不支持 tools，请直接输出符合下列结构的 JSON：\n" + REVIEW_SCHEMA_HINT,
-        messages=[{"role": "user", "content": user_content}],
+        user=user_content,
+        max_tokens=config.TOKEN_CRITIC,
+        temperature=config.TEMP_CRITIC,
+        top_p=config.TOP_P_CRITIC,
     )
     raw_text = response_text(response)
     if logger is not None:
@@ -446,6 +419,8 @@ def critique_chapter(
                 user=user_content,
                 tool=REVIEW_TOOL,
                 max_tokens=config.TOKEN_CRITIC,
+                temperature=config.TEMP_CRITIC,
+                top_p=config.TOP_P_CRITIC,
             )
             if logger is not None:
                 logger.log_exchange(

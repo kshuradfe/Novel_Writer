@@ -111,6 +111,21 @@ class ToolCallError(RuntimeError):
     """tools 路径调用失败，调用方可以决定是否回落 JSON 路径。"""
 
 
+def _apply_sampling(kwargs: dict[str, Any], temperature: float | None, top_p: float | None) -> None:
+    """把可选采样参数注入到 kwargs。None 表示不传给 SDK，保持向后兼容。"""
+    try:
+        from backend import config as _config  # 延迟导入，避免循环
+        enabled = getattr(_config, "ENABLE_SAMPLING_PARAMS", True)
+    except Exception:  # pragma: no cover
+        enabled = True
+    if not enabled:
+        return
+    if temperature is not None:
+        kwargs["temperature"] = float(temperature)
+    if top_p is not None:
+        kwargs["top_p"] = float(top_p)
+
+
 def call_tool_structured(
     client: Any,
     *,
@@ -121,6 +136,8 @@ def call_tool_structured(
     max_tokens: int,
     extra_tools: list[dict[str, Any]] | None = None,
     force_tool: bool = True,
+    temperature: float | None = None,
+    top_p: float | None = None,
 ) -> tuple[dict[str, Any], Any]:
     """以 tools 模式发起一次调用，强制模型调用指定 tool 并返回其 input。
 
@@ -140,9 +157,21 @@ def call_tool_structured(
     }
     if force_tool:
         kwargs["tool_choice"] = {"type": "tool", "name": tool["name"]}
+    _apply_sampling(kwargs, temperature, top_p)
 
     try:
         response = client.messages.create(**kwargs)
+    except TypeError as exc:
+        # provider/SDK 不接受 temperature 或 top_p：回落一次，去掉这些参数重试
+        if "temperature" in kwargs or "top_p" in kwargs:
+            kwargs.pop("temperature", None)
+            kwargs.pop("top_p", None)
+            try:
+                response = client.messages.create(**kwargs)
+            except Exception as exc2:  # noqa: BLE001
+                raise ToolCallError(f"tools call failed: {exc2}") from exc2
+        else:
+            raise ToolCallError(f"tools call failed: {exc}") from exc
     except Exception as exc:  # noqa: BLE001
         raise ToolCallError(f"tools call failed: {exc}") from exc
 
@@ -200,16 +229,53 @@ def call_json_via_text(
     system: str,
     user: str,
     max_tokens: int,
+    temperature: float | None = None,
+    top_p: float | None = None,
 ) -> tuple[dict[str, Any], Any]:
     """以纯文本方式让模型输出 JSON 对象，并复用 common.parse_json_block 解析。
 
     上层若需要进一步修复，可自行在外层捕获异常并发起 repair 调用。
     """
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=model,
-        max_tokens=max_tokens,
         system=system,
-        messages=[{"role": "user", "content": user}],
+        user=user,
+        max_tokens=max_tokens,
+        temperature=temperature,
+        top_p=top_p,
     )
     raw_text = response_text(response)
     return parse_json_block(raw_text), response
+
+
+def create_message(
+    client: Any,
+    *,
+    model: str,
+    system: str,
+    user: str,
+    max_tokens: int,
+    temperature: float | None = None,
+    top_p: float | None = None,
+) -> Any:
+    """对 client.messages.create 的统一封装：注入采样参数 + provider 不支持时自动降级。
+
+    返回原始 response 对象。供各 agent 在不需要 tools 强制结构化时使用，
+    避免在每个 agent 重复 try/except 处理 temperature/top_p 兼容性。
+    """
+    kwargs: dict[str, Any] = {
+        "model": model,
+        "max_tokens": max_tokens,
+        "system": system,
+        "messages": [{"role": "user", "content": user}],
+    }
+    _apply_sampling(kwargs, temperature, top_p)
+    try:
+        return client.messages.create(**kwargs)
+    except TypeError:
+        if "temperature" in kwargs or "top_p" in kwargs:
+            kwargs.pop("temperature", None)
+            kwargs.pop("top_p", None)
+            return client.messages.create(**kwargs)
+        raise

@@ -9,6 +9,7 @@ from backend.agents.common import parse_json_array, response_text, strip_code_fe
 from backend.agents.llm_tools import (
     ToolCallError,
     call_tool_structured,
+    create_message,
     extract_usage,
     make_tool,
     supports_tools,
@@ -362,16 +363,14 @@ def _repair_character_updates(client: Any, invalid_text: str, logger: AgentTrace
         "physical_and_buffs, relations, knowledge, agenda 字段。\n\n"
         f"原始内容：\n{strip_code_fences(invalid_text)}"
     )
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_CHARACTER,
         system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
+        user=user_content,
+        max_tokens=config.TOKEN_CHARACTER,
+        temperature=config.TEMP_STRUCTURED,
+        top_p=config.TOP_P_STRUCTURED,
     )
     output_text = response_text(response)
     if logger is not None:
@@ -435,6 +434,8 @@ def update_characters(
                 user=user_content,
                 tool=CHARACTER_UPDATE_TOOL,
                 max_tokens=config.TOKEN_CHARACTER,
+                temperature=config.TEMP_STRUCTURED,
+                top_p=config.TOP_P_STRUCTURED,
             )
             tool_updates = tool_input.get("updates", [])
             if isinstance(tool_updates, list):
@@ -459,16 +460,14 @@ def update_characters(
             updates = None
 
     if updates is None:
-        response = client.messages.create(
+        response = create_message(
+            client,
             model=config.MODEL_FAST,
-            max_tokens=config.TOKEN_CHARACTER,
             system=CHARACTER_UPDATE_SYSTEM_PROMPT,
-            messages=[
-                {
-                    "role": "user",
-                    "content": user_content,
-                }
-            ],
+            user=user_content,
+            max_tokens=config.TOKEN_CHARACTER,
+            temperature=config.TEMP_STRUCTURED,
+            top_p=config.TOP_P_STRUCTURED,
         )
 
         raw_text = response_text(response).strip()

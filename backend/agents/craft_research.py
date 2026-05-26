@@ -12,6 +12,7 @@ from backend.agents.common import parse_json_block, response_text, strip_code_fe
 from backend.agents.llm_tools import (
     ToolCallError,
     call_tool_structured,
+    create_message,
     extract_usage,
     make_tool,
     supports_tools,
@@ -166,16 +167,14 @@ def _repair_research_payload(client: Any, invalid_text: str, logger: AgentTraceL
         f"目标结构：{CRAFT_RESEARCH_SCHEMA_HINT}\n\n"
         f"原始内容：\n{strip_code_fences(invalid_text)}"
     )
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
         system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
+        user=user_content,
+        max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
+        temperature=config.TEMP_STRUCTURED,
+        top_p=config.TOP_P_STRUCTURED,
     )
     output_text = response_text(response)
     if logger is not None:
@@ -231,6 +230,8 @@ def synthesize_craft_research(
                 user=user_content,
                 tool=CRAFT_RESEARCH_TOOL,
                 max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
+                temperature=config.TEMP_STRUCTURED,
+                top_p=config.TOP_P_STRUCTURED,
             )
             payload = tool_input
             if logger is not None:
@@ -248,16 +249,14 @@ def synthesize_craft_research(
             payload = None
 
     if payload is None:
-        response = client.messages.create(
+        response = create_message(
+            client,
             model=config.MODEL_FAST,
-            max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
             system=CRAFT_RESEARCH_SYSTEM_PROMPT,
-            messages=[
-                {
-                    "role": "user",
-                    "content": user_content,
-                }
-            ],
+            user=user_content,
+            max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
+            temperature=config.TEMP_STRUCTURED,
+            top_p=config.TOP_P_STRUCTURED,
         )
 
         raw_text = response_text(response)

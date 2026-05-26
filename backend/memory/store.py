@@ -107,6 +107,7 @@ class NovelMemory:
     chapters: list[ChapterSummary] = field(default_factory=list)
     story_analysis: dict[str, Any] | None = None
     craft_research: dict[str, Any] | None = None
+    narrator_persona: dict[str, Any] | None = None
     unresolved_warnings: dict[int, list[dict[str, Any]]] = field(default_factory=dict)
 
     def add_chapter(self, chapter_summary: ChapterSummary) -> None:
@@ -475,6 +476,7 @@ class NovelMemory:
             "chapters": [asdict(item) for item in self.chapters],
             "story_analysis": self.story_analysis,
             "craft_research": self.craft_research,
+            "narrator_persona": self.narrator_persona,
             "unresolved_warnings": {
                 str(chapter_num): issues for chapter_num, issues in self.unresolved_warnings.items()
             },
@@ -562,6 +564,7 @@ class NovelMemory:
             ],
             story_analysis=payload.get("story_analysis"),
             craft_research=payload.get("craft_research"),
+            narrator_persona=payload.get("narrator_persona") if isinstance(payload.get("narrator_persona"), dict) else None,
             unresolved_warnings={
                 int(chapter_num): [
                     {

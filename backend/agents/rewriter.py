@@ -296,9 +296,33 @@ def _invoke_patch_llm(
         "tools": tools_payload,
         "tool_choice": {"type": "tool", "name": expected_tool["name"]},
     }
+    # 采样参数：rewriter 偏中温，保持与原稿语气一致同时给一点改写空间
+    if getattr(config, "ENABLE_SAMPLING_PARAMS", True):
+        if getattr(config, "TEMP_REWRITER", None) is not None:
+            kwargs["temperature"] = float(config.TEMP_REWRITER)
+        if getattr(config, "TOP_P_REWRITER", None) is not None:
+            kwargs["top_p"] = float(config.TOP_P_REWRITER)
 
     try:
         response = client.messages.create(**kwargs)
+    except TypeError:
+        # provider 不支持 temperature/top_p，去掉再试一次
+        kwargs.pop("temperature", None)
+        kwargs.pop("top_p", None)
+        try:
+            response = client.messages.create(**kwargs)
+        except Exception as exc:  # noqa: BLE001
+            if logger is not None:
+                logger.log_exchange(
+                    agent="rewriter",
+                    stage=f"patch_{patch_index}_failed",
+                    model=model,
+                    system_prompt=system,
+                    user_content=user,
+                    output_text=f"<exception: {exc}>",
+                    meta={"chapter_num": chapter_num, "op": op},
+                )
+            return None, {}
     except Exception as exc:  # noqa: BLE001
         if logger is not None:
             logger.log_exchange(

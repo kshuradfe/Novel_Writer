@@ -9,6 +9,7 @@ from backend.agents.craft_research import format_craft_research_brief, format_st
 from backend.agents.llm_tools import (
     ToolCallError,
     call_tool_structured,
+    create_message,
     extract_usage,
     make_tool,
     supports_tools,
@@ -27,6 +28,34 @@ _BLUEPRINT_TOOL_SCHEMA: dict[str, Any] = {
         "title": {"type": "string"},
         "theme": {"type": "string"},
         "genre": {"type": "string"},
+        "narrator_persona": {
+            "type": "object",
+            "description": "本书叙述者的稳定人格画像；写在这里的口吻、节奏、避讳词将被 writer 在每一章自动注入。让叙述声音具体到一个'有脾气的人'，而不是一个抽象的高质量文本生成器。",
+            "properties": {
+                "voice": {
+                    "type": "string",
+                    "description": "60-120 字的叙述口吻自画像，建议第一人称：'我习惯怎样进入场景、对什么敏感、对什么冷漠、用什么语速说话'。"
+                },
+                "tics": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "3-6 条习惯性句式或词汇癖好。例如：'喜欢用单字短句作段落''不爱用感叹号''句末偶尔会冒出口语化自言自语'。"
+                },
+                "pace": {
+                    "type": "string",
+                    "description": "节奏偏好：例如'慢热、重感官、不爱推动''场景之间常用一拍空白过渡'。"
+                },
+                "avoid": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "description": "3-6 条主动回避的写法：例如'不写总结性心理句''不爱用比喻堆叠''不写匀速对仗的排比'。"
+                },
+                "perspective_bias": {
+                    "type": "string",
+                    "description": "视角倾向：例如'贴近视点角色但保留克制旁观距离''不进入次要角色内心''允许自由间接体短暂滑入'。"
+                },
+            },
+        },
         "outline": {
             "type": "array",
             "items": {
@@ -179,6 +208,17 @@ ARCHITECT_SYSTEM_PROMPT = """
 - `emotional_goal`：本章读者和人物最终应抵达的情绪位置。
 - `elasticity_note`：Writer 在这一章里可以偏离什么、保留什么，帮助大纲保持弹性。
 
+【叙述者人格 narrator_persona（关键，新增字段）】
+- 在动笔之前，先想清楚"这本书的叙述者是一个怎样的人"。
+- 不要写成抽象的"擅长 X 的作家"，而是写出他的脾气、敏感点、说话速度、避讳。
+- 这份 persona 会被 Writer 在每一章自动加载，是整本书声音稳定且有个性的关键。
+- 必须填充以下字段（允许为空数组，但不要交白卷）：
+  * `voice`：60-120 字第一人称自画像。
+  * `tics`：3-6 条习惯性句式 / 词汇癖好。
+  * `pace`：节奏偏好。
+  * `avoid`：3-6 条主动回避的写法。
+  * `perspective_bias`：视角倾向。
+
 【输出要求】
 只输出一个合法 JSON 对象，不含 Markdown、注释或额外说明。
 """.strip()
@@ -186,6 +226,7 @@ ARCHITECT_SYSTEM_PROMPT = """
 
 BLUEPRINT_SCHEMA_HINT = (
     '{"title":"","theme":"","genre":"",'
+    '"narrator_persona":{"voice":"","tics":[""],"pace":"","avoid":[""],"perspective_bias":""},'
     '"outline":[{"chapter":1,"title":"","goal":"","key_event":"","mood":"","chapter_function":"setup","emotional_goal":"","elasticity_note":"","pov":""}],'
     '"foreshadows":[{"id":"F001","content":"","planted_chapter":1,"resolve_chapter":2,"how_to_plant":"","how_to_resolve":""}],'
     '"characters":[{"name":"","traits":[""],"background":"","arc":"","current_state":"","relations":[{"target":"","surface":"","underlying":"","last_interaction":"","trust_level":""}],"knowledge":{"critical_secrets":[""],"suspects":[""],"wrong_beliefs":[""]},"agenda":{"immediate":"","deferred":"","concealed":""},"inner_voice":"","physical_and_buffs":""}]}'
@@ -282,16 +323,14 @@ def _request_blueprint_text(
     system_prompt, user_content = _build_architect_prompts(
         premise, num_chapters, story_analysis, craft_research
     )
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_STRONG,
-        max_tokens=config.TOKEN_ARCHITECT,
         system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
+        user=user_content,
+        max_tokens=config.TOKEN_ARCHITECT,
+        temperature=config.TEMP_ARCHITECT,
+        top_p=config.TOP_P_ARCHITECT,
     )
     output_text = response_text(response)
     if logger is not None:
@@ -330,6 +369,8 @@ def _request_blueprint_payload(
                 user=user_content,
                 tool=BLUEPRINT_TOOL,
                 max_tokens=config.TOKEN_ARCHITECT,
+                temperature=config.TEMP_ARCHITECT,
+                top_p=config.TOP_P_ARCHITECT,
             )
             if logger is not None:
                 logger.log_exchange(
@@ -364,16 +405,14 @@ def _repair_blueprint_text(client: Any, invalid_text: str, logger: AgentTraceLog
         f"目标结构：{BLUEPRINT_SCHEMA_HINT}\n\n"
         f"原始内容：\n{strip_code_fences(invalid_text)}"
     )
-    response = client.messages.create(
+    response = create_message(
+        client,
         model=config.MODEL_STRONG,
-        max_tokens=config.TOKEN_ARCHITECT,
         system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
+        user=user_content,
+        max_tokens=config.TOKEN_ARCHITECT,
+        temperature=config.TEMP_STRUCTURED,
+        top_p=config.TOP_P_STRUCTURED,
     )
     output_text = response_text(response)
     if logger is not None:
@@ -429,14 +468,43 @@ def _normalize_blueprint(
 
     characters = [_default_character_payload(item) for item in blueprint.get("characters", []) if isinstance(item, dict)]
 
+    narrator_persona = _normalize_narrator_persona(blueprint.get("narrator_persona"))
+
     return {
         "title": blueprint.get("title", "未命名小说"),
         "theme": blueprint.get("theme", ""),
         "genre": blueprint.get("genre") or (story_analysis or {}).get("primary_genre", "") or "未分类",
+        "narrator_persona": narrator_persona,
         "outline": outline,
         "foreshadows": list(blueprint.get("foreshadows", [])),
         "characters": characters,
     }
+
+
+def _normalize_narrator_persona(raw: Any) -> dict[str, Any] | None:
+    """对 architect 输出的 narrator_persona 做最小归一化；空/无效时返回 None。"""
+    if not isinstance(raw, dict):
+        return None
+
+    def _str(value: Any) -> str:
+        return str(value).strip() if value is not None else ""
+
+    def _str_list(value: Any) -> list[str]:
+        if not isinstance(value, list):
+            return []
+        return [str(item).strip() for item in value if str(item).strip()]
+
+    persona = {
+        "voice": _str(raw.get("voice")),
+        "tics": _str_list(raw.get("tics")),
+        "pace": _str(raw.get("pace")),
+        "avoid": _str_list(raw.get("avoid")),
+        "perspective_bias": _str(raw.get("perspective_bias")),
+    }
+    # 全空则视作未生成
+    if not any([persona["voice"], persona["tics"], persona["pace"], persona["avoid"], persona["perspective_bias"]]):
+        return None
+    return persona
 
 
 def build_blueprint(
@@ -474,4 +542,7 @@ def build_blueprint(
     memory.outline = list(blueprint.get("outline", []))
     memory.foreshadows = [NovelMemory._foreshadow_from_dict(item) for item in blueprint.get("foreshadows", [])]
     memory.characters = [NovelMemory._character_from_dict(item) for item in blueprint.get("characters", [])]
+    persona = blueprint.get("narrator_persona")
+    if isinstance(persona, dict) and config.ENABLE_NARRATOR_PERSONA:
+        memory.narrator_persona = persona
     return blueprint
