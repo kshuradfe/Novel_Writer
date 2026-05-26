@@ -50,6 +50,7 @@ class AgentTraceLogger:
         user_content: Any,
         output_text: str,
         meta: dict[str, Any] | None = None,
+        usage: dict[str, int] | None = None,
     ) -> None:
         if not self.enabled:
             return
@@ -66,6 +67,7 @@ class AgentTraceLogger:
             },
             "output_text": output_text,
             "meta": meta or {},
+            "usage": usage or {},
         }
         with self._lock:
             with self.path.open("a", encoding="utf-8") as handle:

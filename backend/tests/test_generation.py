@@ -33,6 +33,8 @@ class FakeMessages:
         self._stream_payloads = iter(stream_payloads)
 
     def create(self, **kwargs):
+        if "tools" in kwargs:
+            raise RuntimeError("tools not supported in fake client")
         _ = kwargs
         return FakeResponse(next(self._create_payloads))
 

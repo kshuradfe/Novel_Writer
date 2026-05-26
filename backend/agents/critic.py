@@ -7,9 +7,20 @@ from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.character_context import build_relationship_snapshot_for_critic
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 from backend.agents.review_context import format_chapter_review_context
 from backend.memory.store import NovelMemory
 
+
+# ---------------------------------------------------------------------------
+# System prompt
+# ---------------------------------------------------------------------------
 
 CRITIC_SYSTEM_PROMPT = """
 你是一位顶级出版社的文学编辑。你的职责不是把一切修成整齐、解释充分、毫无毛刺的安全文本，而是判断这章是否有文学生命力，是否在整部作品里放在了正确的位置上。
@@ -20,7 +31,7 @@ CRITIC_SYSTEM_PROMPT = """
 【评价权重调整】
 - 降低以下项目的权重：死贴单章大纲、格式过度整齐、把动机和意义解释得一清二楚。
 - 提高以下项目的权重：情感张力、潜台词深度、具象画面感、角色反应的真实度、章节在整本书中的节奏位置是否正确。
-- 不要把“没解释清楚”自动等同于“写坏了”。如果模糊本身带来了悬念、关系压力或情感张力，就应视为优点而不是缺点。
+- 不要把"没解释清楚"自动等同于"写坏了"。如果模糊本身带来了悬念、关系压力或情感张力，就应视为优点而不是缺点。
 
 【核心审稿原则】
 1. 停止要求解释
@@ -33,7 +44,7 @@ CRITIC_SYSTEM_PROMPT = """
 
 3. 偏纲容忍
 - 如果文本偏离本章 outline，但人物更真实、戏剧效果更强、作品整体势能更高，应允许通过。
-- 这类情况不要强行要求拉回原提纲，而应在 `outline_adjustment_note` 里说明后续大纲如何顺势调整。
+- 这类情况不要强行要求拉回原提纲，而应在 outline_patch 里说明后续大纲如何顺势调整。
 
 4. 严打“修辞过载”与“环境泛滥”
 - 如果比喻、拟人密度过高，环境象征喧宾夺主，或者段落为了“高级感”而堆辞藻，导致叙事变得黏稠、晦涩、不接地气，必须记 issue。
@@ -77,10 +88,9 @@ CRITIC_SYSTEM_PROMPT = """
 
 8. AI 痕迹审计（Anti-AI Smell）
 - 检查逻辑衔接词、翻译腔、模板比喻、情绪直陈、心理回放、副词堆叠、动作失真、对话无腔调、中文口语失真。
-- 检查“情绪震惊词”的使用频率：若本章出现“心跳漏了一拍”“心里咯噔”“愣住了”“愣了一下”“愣了片刻”“惊了一下”或语义相近的短语超过 1 次，必须记为 `ai_smell/minor`，并在 `anti_ai_rewrites` 中给出替代写法。
-- 检查“察觉悖论”：若出现“不易察觉的表情 / 眼神 / 动作”“一丝隐约的”“微妙的变化”“说不清楚的”这类短语，必须记为 `ai_smell/minor`，要求改为叙事者能真实观察到的具体细节。
-- 检查角色名一致性：若出现不在人物档案中的名字、混合名字（例如把两个人物的名字拼在一起），或同一人物在章节内被用不同名字指代，必须记为 `logic/major`。
-- 若发现 AI 味问题，除在 issues 中标记外，还必须在 `anti_ai_rewrites` 中写出可直接执行的重写指令。
+- 检查“情绪震惊词”的使用频率：若本章出现“心跳漏了一拍”“心里咯噔”“愣住了”“愣了一下”“愣了片刻”“惊了一下”或语义相近的短语超过 1 次，必须记为 ai_smell/minor，并在 patch_plan 中给出替代写法。
+- 检查“察觉悖论”：若出现“不易察觉的表情 / 眼神 / 动作”“一丝隐约的”“微妙的变化”“说不清楚的”这类短语，必须记为 ai_smell/minor，要求改为叙事者能真实观察到的具体细节。
+- 检查角色名一致性：若出现不在人物档案中的名字、混合名字（例如把两个人物的名字拼在一起），或同一人物在章节内被用不同名字指代，必须记为 logic/major。
 
 9. 意外新增的暗示
 - 本章是否无意中埋入了蓝图外的新伏笔或误导。
@@ -100,44 +110,130 @@ CRITIC_SYSTEM_PROMPT = """
 - pass: true 当且仅当 score >= 6.5 且 major 问题不超过 1 个。
 - pass: false 当 score < 6.5，或 major 问题达到 2 个及以上。
 
-【outline_adjustment_note 规则】
-- 仅在“文本偏离原 outline，但值得保留”时填写。
-- 内容必须是后续大纲如何顺势调整的执行性建议。
-- 若无需调整，输出空字符串。
+【patch_plan 字段（关键）】
+你输出的 patch_plan 将被 Rewriter 直接执行，对原稿做局部精确修改，因此每条 patch 必须能被代码精确定位：
+- op：replace | insert_after | delete
+- anchor.type：exact_text | paragraph_index
+- anchor.value：
+  * 当 type=exact_text：必须从本章正文中**逐字复制**一段不超过 80 字的连续片段（可包含标点），且该片段在原文中只出现一次。不要修改、改写、压缩、添加省略号。
+  * 当 type=paragraph_index：从 0 开始的整数，对应正文按 \n\n 切分后的段落下标。
+- instruction：自然语言写明这段应该改成什么样、保留什么、避免什么。
+- 仅在你明确知道要改哪一处时输出 patch；如果 issue 是全章性的（节奏、立场偏移），可以不写 patch_plan，留给 Rewriter 整章兜底。
+- patch_plan 的条目数应与最关键的若干 issue 对应，不必覆盖所有 minor。
 
-【输出格式】
-只输出合法 JSON：
-{
-  "pass": true,
-  "score": 0.0,
-  "issues": [
-    {
-      "type": "character | foreshadow | logic | style | timeline | ai_smell",
-      "severity": "minor | major",
-      "location": "",
-      "description": "",
-      "suggestion": ""
-    }
-  ],
-  "resolved_foreshadows": ["F001"],
-  "unresolved_expected": ["F002"],
-  "accidental_new_foreshadows": [""],
-  "anti_ai_rewrites": [
-    {
-      "location": "",
-      "problem": "",
-      "rewrite_instruction": ""
-    }
-  ],
-  "cross_chapter_findings": [""],
-  "chapter_function_assessment": "",
-  "continuity_risk": "low | medium | high",
-  "outline_adjustment_note": "",
-  "praise": ""
-}
+【outline_patch 字段（结构化）】
+仅在“文本偏离原 outline 但值得保留”时输出。每个条目结构：
+- chapter：要修改的章节号（必须 > 当前章节）
+- fields：dict，仅包含要改的字段，可选 title/goal/key_event/mood/pov/chapter_function/emotional_goal/elasticity_note
+- reason：一句话说明顺势调整的理由
+若无需调整，输出空数组。
+（兼容字段：旧路径仍接受 outline_adjustment_note 自由文本，但新审稿优先使用 outline_patch。）
+
+【输出方式】
+你必须通过调用 submit_review 工具一次性提交结构化审稿结果。不要输出 Markdown，不要输出额外解释。
 """.strip()
 
 
+# ---------------------------------------------------------------------------
+# Tool schema
+# ---------------------------------------------------------------------------
+
+
+_REVIEW_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "pass": {"type": "boolean"},
+        "score": {"type": "number"},
+        "praise": {"type": "string"},
+        "chapter_function_assessment": {"type": "string"},
+        "continuity_risk": {
+            "type": "string",
+            "enum": ["low", "medium", "high"],
+        },
+        "issues": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "type": {
+                        "type": "string",
+                        "enum": [
+                            "character",
+                            "foreshadow",
+                            "logic",
+                            "style",
+                            "timeline",
+                            "ai_smell",
+                            "pacing",
+                            "continuity",
+                        ],
+                    },
+                    "severity": {"type": "string", "enum": ["minor", "major"]},
+                    "location": {"type": "string"},
+                    "description": {"type": "string"},
+                    "suggestion": {"type": "string"},
+                    "anchor": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string", "enum": ["exact_text", "paragraph_index"]},
+                            "value": {"type": "string"},
+                        },
+                    },
+                },
+                "required": ["type", "severity", "description"],
+            },
+        },
+        "resolved_foreshadows": {"type": "array", "items": {"type": "string"}},
+        "unresolved_expected": {"type": "array", "items": {"type": "string"}},
+        "accidental_new_foreshadows": {"type": "array", "items": {"type": "string"}},
+        "cross_chapter_findings": {"type": "array", "items": {"type": "string"}},
+        "patch_plan": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "op": {"type": "string", "enum": ["replace", "insert_after", "delete"]},
+                    "anchor": {
+                        "type": "object",
+                        "properties": {
+                            "type": {"type": "string", "enum": ["exact_text", "paragraph_index"]},
+                            "value": {"type": "string"},
+                        },
+                        "required": ["type", "value"],
+                    },
+                    "instruction": {"type": "string"},
+                    "linked_issue": {"type": "string"},
+                },
+                "required": ["op", "anchor", "instruction"],
+            },
+        },
+        "outline_patch": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "chapter": {"type": "integer"},
+                    "fields": {"type": "object"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["chapter", "fields"],
+            },
+        },
+        # 兼容旧字段：critic 可同时输出 outline_adjustment_note，便于过渡期
+        "outline_adjustment_note": {"type": "string"},
+    },
+    "required": ["pass", "score", "issues"],
+}
+
+
+REVIEW_TOOL = make_tool(
+    name="submit_review",
+    description="提交对当前章节的结构化审稿结果，包括评分、问题列表、可执行 patch 计划与可选的后续大纲调整。",
+    input_schema=_REVIEW_TOOL_SCHEMA,
+)
+
+
+# 旧 JSON schema 仍保留给 fallback 路径
 REVIEW_SCHEMA_HINT = """
 {
   "pass": true,
@@ -148,26 +244,80 @@ REVIEW_SCHEMA_HINT = """
       "severity": "minor | major",
       "location": "",
       "description": "",
-      "suggestion": ""
+      "suggestion": "",
+      "anchor": {"type": "exact_text", "value": ""}
     }
   ],
   "resolved_foreshadows": ["F001"],
   "unresolved_expected": ["F002"],
   "accidental_new_foreshadows": [""],
-  "anti_ai_rewrites": [
+  "patch_plan": [
     {
-      "location": "",
-      "problem": "",
-      "rewrite_instruction": ""
+      "op": "replace",
+      "anchor": {"type": "exact_text", "value": ""},
+      "instruction": "",
+      "linked_issue": ""
     }
   ],
+  "outline_patch": [
+    {"chapter": 0, "fields": {}, "reason": ""}
+  ],
+  "outline_adjustment_note": "",
   "cross_chapter_findings": [""],
   "chapter_function_assessment": "",
   "continuity_risk": "low | medium | high",
-  "outline_adjustment_note": "",
   "praise": ""
 }
 """.strip()
+
+
+# ---------------------------------------------------------------------------
+# Backward-compat normalization
+# ---------------------------------------------------------------------------
+
+
+def _normalize_review(payload: dict[str, Any]) -> dict[str, Any]:
+    """对 critic 输出做最小归一化，保证下游 main.py 现有读取路径不破坏。"""
+    review = dict(payload)
+    review.setdefault("issues", [])
+    review.setdefault("resolved_foreshadows", [])
+    review.setdefault("unresolved_expected", [])
+    review.setdefault("accidental_new_foreshadows", [])
+    review.setdefault("cross_chapter_findings", [])
+    review.setdefault("patch_plan", [])
+    review.setdefault("outline_patch", [])
+    review.setdefault("outline_adjustment_note", "")
+    review.setdefault("praise", "")
+    review.setdefault("chapter_function_assessment", "")
+    review.setdefault("continuity_risk", "low")
+
+    # 兼容历史字段 anti_ai_rewrites：若 patch_plan 为空但旧字段存在，转换为 patch
+    legacy_anti_ai = payload.get("anti_ai_rewrites") or []
+    if not review["patch_plan"] and isinstance(legacy_anti_ai, list):
+        for item in legacy_anti_ai:
+            if not isinstance(item, dict):
+                continue
+            review["patch_plan"].append(
+                {
+                    "op": "replace",
+                    "anchor": {
+                        "type": "exact_text",
+                        "value": str(item.get("location", "")).strip(),
+                    },
+                    "instruction": str(item.get("rewrite_instruction", item.get("problem", ""))).strip(),
+                    "linked_issue": "ai_smell",
+                }
+            )
+    # 仍保留 anti_ai_rewrites 字段，供历史 main.py 路径降级使用
+    review.setdefault("anti_ai_rewrites", legacy_anti_ai if isinstance(legacy_anti_ai, list) else [])
+
+    # 若新 outline_patch 为空但旧 note 存在，保持 note 兼容路径不变（main.py 会读 note）
+    return review
+
+
+# ---------------------------------------------------------------------------
+# Fallback JSON path (for providers without tool support)
+# ---------------------------------------------------------------------------
 
 
 def _repair_review_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
@@ -201,8 +351,54 @@ def _repair_review_text(client: Any, invalid_text: str, logger: AgentTraceLogger
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
+
+
+def _critique_via_text_json(
+    client: Any,
+    *,
+    system_prompt: str,
+    user_content: str,
+    logger: AgentTraceLogger | None,
+    chapter_num: int,
+) -> dict[str, Any]:
+    response = client.messages.create(
+        model=config.MODEL_STRONG,
+        max_tokens=config.TOKEN_CRITIC,
+        system=system_prompt + "\n\n【输出兜底】当前 provider 不支持 tools，请直接输出符合下列结构的 JSON：\n" + REVIEW_SCHEMA_HINT,
+        messages=[{"role": "user", "content": user_content}],
+    )
+    raw_text = response_text(response)
+    if logger is not None:
+        logger.log_exchange(
+            agent="critic",
+            stage="review_text",
+            model=config.MODEL_STRONG,
+            system_prompt=system_prompt,
+            user_content=user_content,
+            output_text=raw_text,
+            meta={"chapter_num": chapter_num, "mode": "json"},
+            usage=extract_usage(response),
+        )
+    try:
+        return parse_json_block(raw_text)
+    except Exception:
+        repaired_text = _repair_review_text(client, raw_text, logger)
+        try:
+            return parse_json_block(repaired_text)
+        except Exception as repair_exc:
+            snippet = strip_code_fences(raw_text).strip()[:2000]
+            raise RuntimeError(
+                "Failed to parse critic JSON response.\n"
+                f"Original response snippet:\n{snippet}"
+            ) from repair_exc
+
+
+# ---------------------------------------------------------------------------
+# Public API
+# ---------------------------------------------------------------------------
 
 
 def critique_chapter(
@@ -237,53 +433,41 @@ def critique_chapter(
             "跨章节审稿上下文：\n" + (review_context_text or "无跨章节审稿上下文。"),
             f"本章应回收伏笔：\n{pending_text}",
             f"请审阅第 {chapter_num} 章正文：\n{chapter_text}",
-            (
-                "如果文本偏离本章大纲，但人物更真实、戏剧效果更强、作品整体势能更高，请允许通过，"
-                "并在 outline_adjustment_note 中给出后续大纲如何顺势调整的建议。"
-            ),
-            (
-                "如果文本存在潜台词、空白、模糊动机或未明说的关系压力，只要情感上成立，"
-                "不要因为“解释不够”而打回。"
-            ),
-            (
-                "如果发现套路化表达、模板比喻、抽象情绪词、修辞过载、环境泛滥、"
-                "震惊词复用、察觉悖论或角色名字混乱，请明确指出并要求改成白描或具体细节。"
-            ),
         ]
     )
 
-    response = client.messages.create(
-        model=config.MODEL_STRONG,
-        max_tokens=config.TOKEN_CRITIC,
-        system=system_prompt,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
-    )
-
-    raw_text = response_text(response)
-    if logger is not None:
-        logger.log_exchange(
-            agent="critic",
-            stage="review",
-            model=config.MODEL_STRONG,
-            system_prompt=system_prompt,
-            user_content=user_content,
-            output_text=raw_text,
-            meta={"chapter_num": chapter_num},
-        )
-    try:
-        return parse_json_block(raw_text)
-    except Exception:
-        repaired_text = _repair_review_text(client, raw_text, logger)
+    # 优先 tools 路径
+    if supports_tools(config.MODEL_STRONG):
         try:
-            return parse_json_block(repaired_text)
-        except Exception as repair_exc:
-            snippet = strip_code_fences(raw_text).strip()[:2000]
-            raise RuntimeError(
-                "Failed to parse critic JSON response.\n"
-                f"Original response snippet:\n{snippet}"
-            ) from repair_exc
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_STRONG,
+                system=system_prompt,
+                user=user_content,
+                tool=REVIEW_TOOL,
+                max_tokens=config.TOKEN_CRITIC,
+            )
+            if logger is not None:
+                logger.log_exchange(
+                    agent="critic",
+                    stage="review",
+                    model=config.MODEL_STRONG,
+                    system_prompt=system_prompt,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={"chapter_num": chapter_num, "mode": "tools"},
+                    usage=extract_usage(response),
+                )
+            return _normalize_review(tool_input)
+        except ToolCallError:
+            # 模型未按 tool 输出，回落 JSON 文本路径
+            pass
+
+    raw_payload = _critique_via_text_json(
+        client,
+        system_prompt=system_prompt,
+        user_content=user_content,
+        logger=logger,
+        chapter_num=chapter_num,
+    )
+    return _normalize_review(raw_payload)

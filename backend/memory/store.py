@@ -113,6 +113,9 @@ class NovelMemory:
         self.chapters = [item for item in self.chapters if item.chapter_num != chapter_summary.chapter_num]
         self.chapters.append(chapter_summary)
         self.chapters.sort(key=lambda item: item.chapter_num)
+        # 新章落地后顺手做一次 TTL 衰减，避免 unresolved_warnings / 旧章 continuity_flags 缓慢膨胀
+        self.prune_unresolved_warnings(chapter_summary.chapter_num)
+        self._decay_old_continuity_flags(chapter_summary)
 
     def get_pending_foreshadows(self, chapter_num: int) -> list[ForeshadowItem]:
         return [
@@ -132,51 +135,85 @@ class NovelMemory:
                 return
 
     def get_recent_context(self, n: int | None = None, max_chars: int = 1200) -> str:
+        """生成最近 N 章的紧凑回顾。
+
+        关键原则：**最新一章的 ending_state 与 continuity_flags 必须保留**——
+        这两个字段直接喂给下一章 writer / critic / continuity，是连续性的硬事实。
+        旧实现使用末段字符截断（`result[-max_chars:]`），在长 summary 场景下会
+        把最新章的关键字段切掉，所以这里改为按字段优先级、按预算自上而下填入。
+        """
         limit = n or config.RECENT_CONTEXT_CHAPTERS
         recent = self.chapters[-limit:]
         if not recent:
             return "暂无已完成章节。"
 
-        blocks: list[str] = []
-        for chapter in recent:
-            lines = [
-                f"第{chapter.chapter_num}章《{chapter.title}》",
-                f"摘要：{chapter.summary}",
-            ]
-            if chapter.opening_state:
-                lines.append(f"开场状态：{chapter.opening_state}")
+        if max_chars <= 0:
+            return ""
+
+        full_blocks = [self._format_chapter_block(chapter, compact=False) for chapter in recent]
+        full_text = "\n\n".join(full_blocks)
+        if len(full_text) <= max_chars:
+            return full_text
+
+        # 预算紧张时：最新章用完整块，更早章只保留摘要级关键字段，
+        # 按"最新优先"逐章塞入直到撑满预算。
+        latest = recent[-1]
+        latest_block = self._format_chapter_block(latest, compact=False)
+        if len(latest_block) >= max_chars:
+            # 最新章本身就超预算 → 只保留连续性最关键的字段拼装
+            return self._format_chapter_block(latest, compact=True)[:max_chars]
+
+        included = [latest_block]
+        used = len(latest_block)
+        # 倒序填入更早章节的紧凑块
+        for chapter in reversed(recent[:-1]):
+            block = self._format_chapter_block(chapter, compact=True)
+            if not block:
+                continue
+            # +2 为 "\n\n" 分隔符
+            if used + len(block) + 2 > max_chars:
+                continue
+            included.insert(0, block)
+            used += len(block) + 2
+
+        return "\n\n".join(included)
+
+    @staticmethod
+    def _format_chapter_block(chapter: ChapterSummary, *, compact: bool) -> str:
+        """渲染单章块。compact=True 时只保留对下一章续写最关键的字段。"""
+        if compact:
+            lines = [f"第{chapter.chapter_num}章《{chapter.title}》"]
             if chapter.ending_state:
                 lines.append(f"收束状态：{chapter.ending_state}")
-            if chapter.key_events:
-                lines.append("关键事件：" + "；".join(chapter.key_events))
-            if chapter.suspicion_threads:
-                lines.append("怀疑关系：" + "；".join(chapter.suspicion_threads))
-            if chapter.active_lies:
-                lines.append("谎言与隐瞒：" + "；".join(chapter.active_lies))
-            if chapter.scene_transition:
-                lines.append(f"转场记录：{chapter.scene_transition}")
             if chapter.continuity_flags:
                 lines.append("下一章必须承接：" + "；".join(chapter.continuity_flags))
             if chapter.hanging_threads:
                 lines.append("悬挂问题：" + "；".join(chapter.hanging_threads))
-            if chapter.mood:
-                lines.append(f"基调：{chapter.mood}")
-            blocks.append("\n".join(lines))
-        result = "\n\n".join(blocks)
-        if len(result) <= max_chars:
-            return result
+            return "\n".join(lines)
 
-        latest_block = blocks[-1] if blocks else ""
-        if len(latest_block) >= max_chars:
-            return latest_block[-max_chars:]
-
-        truncated = result[-max_chars:]
-        split_index = truncated.find("\n\n")
-        if split_index != -1:
-            candidate = truncated[split_index + 2 :]
-            if candidate.strip():
-                return candidate
-        return truncated
+        lines = [
+            f"第{chapter.chapter_num}章《{chapter.title}》",
+            f"摘要：{chapter.summary}",
+        ]
+        if chapter.opening_state:
+            lines.append(f"开场状态：{chapter.opening_state}")
+        if chapter.ending_state:
+            lines.append(f"收束状态：{chapter.ending_state}")
+        if chapter.key_events:
+            lines.append("关键事件：" + "；".join(chapter.key_events))
+        if chapter.suspicion_threads:
+            lines.append("怀疑关系：" + "；".join(chapter.suspicion_threads))
+        if chapter.active_lies:
+            lines.append("谎言与隐瞒：" + "；".join(chapter.active_lies))
+        if chapter.scene_transition:
+            lines.append(f"转场记录：{chapter.scene_transition}")
+        if chapter.continuity_flags:
+            lines.append("下一章必须承接：" + "；".join(chapter.continuity_flags))
+        if chapter.hanging_threads:
+            lines.append("悬挂问题：" + "；".join(chapter.hanging_threads))
+        if chapter.mood:
+            lines.append(f"基调：{chapter.mood}")
+        return "\n".join(lines)
 
     def get_outline_for_chapter(self, chapter_num: int) -> dict[str, Any] | None:
         for item in self.outline:
@@ -301,6 +338,118 @@ class NovelMemory:
             )
         if cleaned:
             self.unresolved_warnings[int(chapter_num)] = cleaned
+
+    def clear_unresolved_warning(self, chapter_num: int) -> None:
+        """Critic 通过 patch 关闭某章遗留问题时显式清除该章的 warning。"""
+        self.unresolved_warnings.pop(int(chapter_num), None)
+
+    def prune_unresolved_warnings(self, current_chapter: int, ttl: int | None = None) -> int:
+        """按 TTL 衰减 / 淘汰陈旧的 unresolved_warnings。
+
+        策略：
+        - 距离 current_chapter 超过 ttl 章未关闭 → 直接淘汰（被认为已自然解决或不再相关）
+        - 距离超过 ttl // 2 章 → severity 自动从 major / critical 降级为 minor
+        返回被清理（淘汰 + 降级）的条目数量。
+        """
+        ttl_value = ttl if ttl is not None else getattr(config, "UNRESOLVED_WARNING_TTL", 5)
+        if ttl_value <= 0:
+            return 0
+        downgrade_after = max(1, ttl_value // 2)
+        affected = 0
+        stale_chapters: list[int] = []
+        for chapter_num, issues in list(self.unresolved_warnings.items()):
+            age = current_chapter - int(chapter_num)
+            if age <= 0:
+                continue
+            if age > ttl_value:
+                stale_chapters.append(chapter_num)
+                affected += len(issues)
+                continue
+            if age >= downgrade_after:
+                for issue in issues:
+                    severity = str(issue.get("severity", "")).strip().lower()
+                    if severity in {"major", "critical", "blocker"}:
+                        issue["severity"] = "minor"
+                        affected += 1
+        for chapter_num in stale_chapters:
+            self.unresolved_warnings.pop(chapter_num, None)
+        return affected
+
+    def _decay_old_continuity_flags(self, latest_chapter: ChapterSummary, ttl: int | None = None) -> None:
+        """在新章写入后衰减更早章节的 continuity_flags：
+        若该 flag 超过 TTL 章仍未在后续 summary / ending_state / flags / threads 中被引用，
+        则视为已消化并淘汰。
+
+        引用判定策略（粗粒度但抗噪）：
+        - 把 flag 文本按中英文标点切碎，对每个片段取前 2 字作为 key（去除空白）
+        - 任一 key 在 haystack（后续章节关键字段拼接而成）中出现即视为仍被引用
+        - 选择 2-gram 而非整段精确匹配，是为了允许后续章节用不同句式提及同一事件
+        """
+        ttl_value = ttl if ttl is not None else getattr(config, "CONTINUITY_FLAG_TTL", 3)
+        if ttl_value <= 0:
+            return
+        for chapter in self.chapters:
+            if chapter is latest_chapter:
+                continue
+            age = latest_chapter.chapter_num - chapter.chapter_num
+            if age < ttl_value or not chapter.continuity_flags:
+                continue
+            haystack_chapters = [
+                item
+                for item in self.chapters
+                if chapter.chapter_num < item.chapter_num <= latest_chapter.chapter_num
+            ]
+            haystack = "\n".join(
+                "\n".join(
+                    [
+                        item.summary,
+                        item.ending_state,
+                        "；".join(item.continuity_flags),
+                        "；".join(item.hanging_threads),
+                    ]
+                )
+                for item in haystack_chapters
+            )
+            kept: list[str] = []
+            for flag in chapter.continuity_flags:
+                if not flag.strip():
+                    continue
+                if self._flag_still_referenced(flag, haystack):
+                    kept.append(flag)
+            chapter.continuity_flags = kept
+
+    @staticmethod
+    def _flag_still_referenced(flag: str, haystack: str) -> bool:
+        """判断 flag 是否仍被 haystack 引用：取多个 2-gram 候选，任一命中即视为引用。"""
+        if not haystack:
+            return False
+        # 标点（中英文常见）切碎
+        seps = "，。；！？、：,.;!?:\n\r\t 　/—-·"
+        candidates: list[str] = []
+        buf = []
+        for ch in flag:
+            if ch in seps:
+                if buf:
+                    candidates.append("".join(buf))
+                    buf = []
+            else:
+                buf.append(ch)
+        if buf:
+            candidates.append("".join(buf))
+        # 整段也作为候选
+        candidates.append(flag.strip())
+
+        keys: set[str] = set()
+        for fragment in candidates:
+            text = fragment.strip()
+            if len(text) >= 2:
+                keys.add(text[:2])
+                # 同时取尾部 2 字，提高匹配率
+                keys.add(text[-2:])
+        for key in keys:
+            if key and key in haystack:
+                return True
+        return False
 
     def get_stats(self) -> dict[str, int]:
         total_foreshadows = len(self.foreshadows)

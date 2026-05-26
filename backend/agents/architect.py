@@ -6,8 +6,126 @@ from backend import config
 from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import HUMAN_WRITER_DIRECTIVE, parse_json_block, response_text, strip_code_fences
 from backend.agents.craft_research import format_craft_research_brief, format_story_analysis_brief
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 from backend.agents.story_structure import ensure_outline_functions
 from backend.memory.store import NovelMemory
+
+
+# ---------------------------------------------------------------------------
+# Tool schema (Anthropic Tools 强结构化输出)
+# ---------------------------------------------------------------------------
+
+_BLUEPRINT_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "title": {"type": "string"},
+        "theme": {"type": "string"},
+        "genre": {"type": "string"},
+        "outline": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "chapter": {"type": "integer"},
+                    "title": {"type": "string"},
+                    "goal": {"type": "string"},
+                    "key_event": {"type": "string"},
+                    "mood": {"type": "string"},
+                    "chapter_function": {
+                        "type": "string",
+                        "enum": [
+                            "setup",
+                            "escalation",
+                            "investigation",
+                            "reversal",
+                            "emotional_payoff",
+                            "reveal",
+                            "aftermath",
+                        ],
+                    },
+                    "emotional_goal": {"type": "string"},
+                    "elasticity_note": {"type": "string"},
+                    "pov": {"type": "string"},
+                },
+                "required": ["chapter", "title", "goal", "chapter_function"],
+            },
+        },
+        "foreshadows": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "id": {"type": "string"},
+                    "content": {"type": "string"},
+                    "planted_chapter": {"type": "integer"},
+                    "resolve_chapter": {"type": "integer"},
+                    "how_to_plant": {"type": "string"},
+                    "how_to_resolve": {"type": "string"},
+                },
+                "required": ["id", "content"],
+            },
+        },
+        "characters": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "traits": {"type": "array", "items": {"type": "string"}},
+                    "background": {"type": "string"},
+                    "arc": {"type": "string"},
+                    "current_state": {"type": "string"},
+                    "relations": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {"type": "string"},
+                                "surface": {"type": "string"},
+                                "underlying": {"type": "string"},
+                                "last_interaction": {"type": "string"},
+                                "trust_level": {"type": "string"},
+                            },
+                        },
+                    },
+                    "knowledge": {
+                        "type": "object",
+                        "properties": {
+                            "critical_secrets": {"type": "array", "items": {"type": "string"}},
+                            "suspects": {"type": "array", "items": {"type": "string"}},
+                            "wrong_beliefs": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                    "agenda": {
+                        "type": "object",
+                        "properties": {
+                            "immediate": {"type": "string"},
+                            "deferred": {"type": "string"},
+                            "concealed": {"type": "string"},
+                        },
+                    },
+                    "inner_voice": {"type": "string"},
+                    "physical_and_buffs": {"type": "string"},
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    "required": ["title", "outline", "characters"],
+}
+
+
+BLUEPRINT_TOOL = make_tool(
+    name="submit_blueprint",
+    description="提交小说蓝图：标题、主题、类型、章节大纲、伏笔、人物。outline 必须按 chapter 升序，characters 必须非空。",
+    input_schema=_BLUEPRINT_TOOL_SCHEMA,
+)
 
 
 ARCHITECT_SYSTEM_PROMPT = """
@@ -133,14 +251,12 @@ def _parse_blueprint_response(text: str, client: Any, logger: AgentTraceLogger |
         return parse_json_block(repaired_output)
 
 
-def _request_blueprint_text(
-    client: Any,
+def _build_architect_prompts(
     premise: str,
     num_chapters: int,
     story_analysis: dict[str, Any] | None,
     craft_research: dict[str, Any] | None,
-    logger: AgentTraceLogger | None = None,
-) -> str:
+) -> tuple[str, str]:
     system_prompt = ARCHITECT_SYSTEM_PROMPT.format(human_writer_directive=HUMAN_WRITER_DIRECTIVE)
     user_content = "\n\n".join(
         [
@@ -151,6 +267,20 @@ def _request_blueprint_text(
             "重要约束：characters 字段不能为空，且必须至少包含支撑主要冲突的核心人物；如果人物为空，这份蓝图就是无效输出。",
             f"请严格输出符合以下结构的 JSON：{BLUEPRINT_SCHEMA_HINT}",
         ]
+    )
+    return system_prompt, user_content
+
+
+def _request_blueprint_text(
+    client: Any,
+    premise: str,
+    num_chapters: int,
+    story_analysis: dict[str, Any] | None,
+    craft_research: dict[str, Any] | None,
+    logger: AgentTraceLogger | None = None,
+) -> str:
+    system_prompt, user_content = _build_architect_prompts(
+        premise, num_chapters, story_analysis, craft_research
     )
     response = client.messages.create(
         model=config.MODEL_STRONG,
@@ -172,9 +302,55 @@ def _request_blueprint_text(
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
-            meta={"num_chapters": num_chapters},
+            meta={"num_chapters": num_chapters, "mode": "json"},
+            usage=extract_usage(response),
         )
     return output_text
+
+
+def _request_blueprint_payload(
+    client: Any,
+    premise: str,
+    num_chapters: int,
+    story_analysis: dict[str, Any] | None,
+    craft_research: dict[str, Any] | None,
+    logger: AgentTraceLogger | None = None,
+) -> dict[str, Any]:
+    """优先 tools 路径直接拿到 dict；失败/不支持则回落 JSON+解析+修复。"""
+
+    if supports_tools(config.MODEL_STRONG):
+        system_prompt, user_content = _build_architect_prompts(
+            premise, num_chapters, story_analysis, craft_research
+        )
+        try:
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_STRONG,
+                system=system_prompt,
+                user=user_content,
+                tool=BLUEPRINT_TOOL,
+                max_tokens=config.TOKEN_ARCHITECT,
+            )
+            if logger is not None:
+                logger.log_exchange(
+                    agent="architect",
+                    stage="blueprint_request",
+                    model=config.MODEL_STRONG,
+                    system_prompt=system_prompt,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={"num_chapters": num_chapters, "mode": "tools"},
+                    usage=extract_usage(response),
+                )
+            return tool_input
+        except ToolCallError:
+            # 模型未调用 tool 或 provider 拒绝，回落 JSON
+            pass
+
+    raw_text = _request_blueprint_text(
+        client, premise, num_chapters, story_analysis, craft_research, logger
+    )
+    return _parse_blueprint_response(raw_text, client, logger)
 
 
 def _repair_blueprint_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
@@ -208,6 +384,7 @@ def _repair_blueprint_text(client: Any, invalid_text: str, logger: AgentTraceLog
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
 
@@ -271,29 +448,23 @@ def build_blueprint(
     craft_research: dict[str, Any] | None = None,
     logger: AgentTraceLogger | None = None,
 ) -> dict[str, Any]:
-    raw_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
+    raw_payload = _request_blueprint_payload(
+        client, premise, num_chapters, story_analysis, craft_research, logger
+    )
 
     try:
-        blueprint = _normalize_blueprint(
-            _parse_blueprint_response(raw_output, client, logger),
-            num_chapters,
-            story_analysis,
-        )
+        blueprint = _normalize_blueprint(raw_payload, num_chapters, story_analysis)
     except Exception:
-        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
-        blueprint = _normalize_blueprint(
-            _parse_blueprint_response(retry_output, client, logger),
-            num_chapters,
-            story_analysis,
+        retry_payload = _request_blueprint_payload(
+            client, premise, num_chapters, story_analysis, craft_research, logger
         )
+        blueprint = _normalize_blueprint(retry_payload, num_chapters, story_analysis)
 
     if not _is_blueprint_complete(blueprint):
-        retry_output = _request_blueprint_text(client, premise, num_chapters, story_analysis, craft_research, logger)
-        blueprint = _normalize_blueprint(
-            _parse_blueprint_response(retry_output, client, logger),
-            num_chapters,
-            story_analysis,
+        retry_payload = _request_blueprint_payload(
+            client, premise, num_chapters, story_analysis, craft_research, logger
         )
+        blueprint = _normalize_blueprint(retry_payload, num_chapters, story_analysis)
         if not _is_blueprint_complete(blueprint):
             raise RuntimeError("Architect produced an invalid blueprint: characters are missing.")
 

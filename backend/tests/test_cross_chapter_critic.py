@@ -24,6 +24,8 @@ class _RecordingMessages:
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
+        if "tools" in kwargs:
+            raise RuntimeError("tools not supported in fake client")
         return _RecordingResponse(self.text)
 
 
@@ -154,9 +156,10 @@ class CrossChapterCriticTests(unittest.TestCase):
             )
             formatted = format_chapter_review_context(context)
 
-            self.assertIn("第一章全文：尸体在雨夜被发现。", formatted)
-            self.assertIn("第二章全文：所有人开始互相盘问。", formatted)
             self.assertIn("第三章全文：花匠成了错误嫌疑人。", formatted)
+            # P0-2 上下文瘦身：仅保留上一章整章原文，前 N-2/N-3 章不再注入整章正文
+            self.assertNotIn("第一章全文：尸体在雨夜被发现。", formatted)
+            self.assertNotIn("第二章全文：所有人开始互相盘问。", formatted)
             self.assertIn("目标章节功能：reversal", formatted)
             self.assertIn("更早的长程回调片段", formatted)
 

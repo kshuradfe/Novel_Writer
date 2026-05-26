@@ -15,20 +15,10 @@ from backend.memory.store import NovelMemory
 WRITER_SYSTEM_PROMPT_BASE = """
 你是一位长篇小说作家，擅长根据作品类型和风格锚点，稳定地写出连贯章节。
 
-【基础写作原则】
-- 保持叙事距离的一致性，选定视角后不要随意漂移。
-- 用具体细节承载情绪，而不是直接解释人物感受。
-- 场景至少完成两项任务：推进情节、揭示人物、强化氛围。
-- 对话要有潜台词，人物说出来的话不等于他们真正想表达的全部。
-- 结尾要留下牵引力，但不能靠生硬截断或作者旁白逃避真正的收束。
+【核心叙事原则与人类作家心智】（请严格遵守，下文不再重复）
+{human_writer_directive}
 
-【叙事诚实】
-- 信任读者完成最后一步理解，一个成立的场景不需要被注解。
-- 叙事者不要替刚刚发生的动作、目光、沉默追加“意义总结”。
-- 句式节奏由内容密度决定，不要为了“文学性”刻意切碎或拉伸句子。
-- 人物的背景与动机优先通过行为、反应、错误注意力与细节折射。
-
-【视角与人物进入】
+【视角与人物进入】（Writer 专属）
 - 严禁随意滑向全知视角。每个场景都必须通过当前 POV 角色的感官、误判、注意力偏移和局部认知来呈现。
 - 不要把读者知道的一切都直接交给叙述。让叙述受限于视点角色此刻能看到、能想到、会误会的范围。
 - 进入人物时，不只是“符合设定”，而是尽量从他的皮肤里、呼吸里、偏执里看世界。
@@ -43,17 +33,8 @@ WRITER_SYSTEM_PROMPT_BASE = """
 - 若角色在当前情感压力和关系张力下，自然偏离了预设动作，但戏剧效果更强，应顺从角色。
 - 偏离必须来自人物自身，而不是偷懒跳过必要情节。
 
-【伏笔与线索处理】
-- 埋设时让细节像场景自然组成的一部分，而不是预制道具。
-- 禁止在正文中用括号、注释或特殊标记标识伏笔。
-- 回收时不要替读者宣告答案，让连接在阅读中自然完成。
-- 若是推理/悬疑类作品，线索、误导、证词和异常细节都属于读者契约的一部分，必须公平但克制。
-
-【Humanization】
-{human_writer_directive}
-
-【叙事控制与环境描写】
-- 建立文本的“呼吸感”：文学性必须建立在扎实、清透的白描之上。请保持“80%的平实白描（客观事实） + 20%的浓墨重彩”的比例，让叙事干脆利落。
+【叙事控制与环境描写】（在 CORE 的"修辞节制"基础上的具象化执行）
+- 建立文本的“呼吸感”：保持“80%的平实白描（客观事实） + 20%的浓墨重彩”的比例，让叙事干脆利落。
 - 严格控制环境描写：环境描写只在需要烘托核心情绪、交代必要空间关系时出现。不要长篇大论地描写无关紧要的景色。
 - 动作的干脆感：在节奏快、冲突激烈的场景中，使用极简的短句和动词，绝对禁止在此类场景中插入冗长的隐喻、拟人或环境描写。
 
@@ -107,18 +88,18 @@ WRITER_USER_PROMPT_TEMPLATE = """
 
 【伏笔执行指令】
 {foreshadow_instructions}
-
+{previous_draft_section}
 【信息节奏控制】
 根据本作品的类型（{genre}）和当前章节功能（{chapter_function}），严格控制本章的信息投放量：
 
-悬疑 / 推理类：
+悬疑 / 推理类（仅当本作类型匹配时严格执行，否则作为参考）：
 - setup / investigation 章：每个场景只投放一条有效线索，其余内容是掩护和气氛。不要在一章内兑现超过两条悬挂问题。
 - reversal / reveal 章：信息兑现必须做减法。每兑现一个信息，必须同时关闭一个悬念，而不是再开一个新的。禁止在 reveal 章引入任何新的悬挂钩子。
 - aftermath 章：情绪收束，不是信息总结。禁止在 aftermath 章向读者补充任何此前未出现过的新信息。
 
 所有章节：
 - 如果你注意到自己在一段文字里向读者传递了超过一个新信息，删掉其中较次要的那个。
-- “心跳漏了一拍”“愣住了”“心里咯噔一下”这类表示震惊的情绪动词，全书最多使用 3 次，本章最多使用 1 次。如果已经用过，就改为具体的身体反应、动作、节奏停顿或错误注意力。
+- “心跳漏了一拍”“愣住了”“心里咯噔一下”等情绪震惊词的全书 / 本章频次硬规则已在 system prompt 的"核心叙事原则"中说明，本处不再重复。
 
 【创作前的思考清单】（内化于心，不要输出）
 □ 本章从哪个时间点、哪个人物视角切入？
@@ -145,10 +126,22 @@ def build_writer_prompts(
     outline = memory.get_outline_for_chapter(chapter_num) or {}
     genre = memory.genre or (memory.story_analysis or {}).get("primary_genre", "未明确")
     pov_name = str(outline.get("pov", "")).strip()
+
+    # outline 中可选的 scene_characters：若 architect/outline_adjuster 有提供，则按本章出场过滤；
+    # 否则退化为全量（保持向后兼容）。
+    scene_characters_raw = outline.get("scene_characters")
+    if isinstance(scene_characters_raw, list) and scene_characters_raw:
+        visible_names = [str(name).strip() for name in scene_characters_raw if str(name).strip()]
+        # 始终包含 POV，避免 architect 漏写时丢失视角人物
+        if pov_name and pov_name not in visible_names:
+            visible_names.append(pov_name)
+    else:
+        visible_names = None
+
     character_context = build_character_context_for_writer(
         characters=memory.characters,
         pov_name=pov_name,
-        visible_names=None,
+        visible_names=visible_names,
     )
     writer_context = "\n\n".join(
         section
@@ -168,14 +161,17 @@ def build_writer_prompts(
     if style_prompt.strip():
         system += f"\n\n【额外风格锚点】\n{style_prompt.strip()}"
 
+    in_rewrite_mode = bool(rewrite_notes and previous_draft)
+
     if anti_ai_section or rewrite_notes:
         system += "\n\n【本次重写的针对性修改要求】"
 
-    if rewrite_notes and previous_draft:
+    if in_rewrite_mode:
+        # 仅在 system 中声明"修改模式"原则；上一稿正文挪到 user prompt 减小 system 体积
         system += (
             "\n\n【修改模式】你现在是在修改一篇已有的稿子，不是从零创作。"
-            "请外科手术式地解决下列问题，保留原稿中已经成立的场景、段落和节奏。\n\n"
-            f"【上一稿原文】\n{previous_draft.strip()}"
+            "请外科手术式地解决审稿编辑指出的问题，保留原稿中已经成立的场景、段落和节奏。"
+            "上一稿正文请见 user 消息中的【上一稿原文】段落。"
         )
 
     if anti_ai_section:
@@ -186,6 +182,15 @@ def build_writer_prompts(
             "\nCritic 发现了以下问题，请在重写时优先解决，同时保留原稿中的优点：\n"
             f"{rewrite_notes}"
         )
+
+    if in_rewrite_mode:
+        previous_draft_section = (
+            "\n\n【上一稿原文】\n"
+            "（这是审稿不通过的旧稿，请保留其中已经成立的场景、节奏与人物声音，仅按上方编辑要求做必要修改。）\n"
+            f"{previous_draft.strip()}\n"
+        )
+    else:
+        previous_draft_section = ""
 
     user = WRITER_USER_PROMPT_TEMPLATE.format(
         writer_context=writer_context,
@@ -202,6 +207,7 @@ def build_writer_prompts(
         chapter_function=outline.get("chapter_function", ""),
         genre=genre,
         foreshadow_instructions=get_instructions(chapter_num, memory),
+        previous_draft_section=previous_draft_section,
     )
 
     return system, user

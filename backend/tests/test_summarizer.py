@@ -15,6 +15,9 @@ class FakeMessages:
         self._payloads = iter(payloads)
 
     def create(self, **kwargs):
+        # tools 路径不支持时直接抛异常，让 summarizer 回落 JSON
+        if "tools" in kwargs:
+            raise RuntimeError("tools not supported in fake client")
         _ = kwargs
         return FakeResponse(next(self._payloads))
 

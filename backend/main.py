@@ -24,6 +24,12 @@ from backend.agents.craft_research import research_story_craft
 from backend.agents.critic import critique_chapter
 from backend.agents.outline_adjuster import adjust_future_outline
 from backend.agents.review_context import build_chapter_review_context
+from backend.agents.rewriter import (
+    MAX_PATCH_FAILURES,
+    MAX_PATCH_PLAN_LEN,
+    PatchStats,
+    apply_patch_plan,
+)
 from backend.agents.story_analyzer import analyze_story
 from backend.agents.summarizer import summarize_chapter
 from backend.agents.writer import write_chapter
@@ -68,6 +74,16 @@ class RoutedMessages:
 class RoutedClient:
     def __init__(self, provider_clients: dict[str, Any]) -> None:
         self.messages = RoutedMessages(provider_clients)
+        self.provider_clients = provider_clients
+
+    def supports_tools(self, model: str) -> bool:
+        """Provider/模型能力声明。复用 llm_tools.supports_tools 静态判断。
+
+        若需要在运行时按 provider 在线探测一次再缓存，可在此扩展。
+        """
+        from backend.agents.llm_tools import supports_tools as _supports
+
+        return _supports(model)
 
 
 def _build_provider_clients() -> dict[str, Any]:
@@ -167,6 +183,35 @@ def _anti_ai_rewrite_section(review: dict[str, Any]) -> str:
     )
 
 
+# ---------------------------------------------------------------------------
+# Rewriter / patch decision
+# ---------------------------------------------------------------------------
+
+# 当 critic 评分低于该阈值时，跳过局部 patch，直接整章重写。
+_PATCH_SCORE_THRESHOLD: float = 4.0
+
+
+def _should_attempt_patch(review: dict[str, Any]) -> tuple[bool, str]:
+    """根据 critic 输出决定是否尝试 patch 路径。
+
+    返回 (should_patch, reason)。reason 仅用于日志/事件。
+    """
+    try:
+        score = float(review.get("score", 0) or 0)
+    except (TypeError, ValueError):
+        score = 0.0
+    if score < _PATCH_SCORE_THRESHOLD:
+        return False, f"score_below_threshold({score}<{_PATCH_SCORE_THRESHOLD})"
+
+    patch_plan = review.get("patch_plan") or []
+    if not isinstance(patch_plan, list) or not patch_plan:
+        return False, "empty_patch_plan"
+    if len(patch_plan) > MAX_PATCH_PLAN_LEN:
+        return False, f"patch_plan_too_long({len(patch_plan)}>{MAX_PATCH_PLAN_LEN})"
+
+    return True, "ok"
+
+
 def _prime_vector_store(task_manager: TaskManager, task_id: str, memory: NovelMemory, vector_store: Any) -> None:
     for chapter in memory.chapters:
         try:
@@ -188,7 +233,11 @@ def _apply_outline_adjustment(
     logger: Any | None = None,
 ) -> None:
     adjustment_note = str(review.get("outline_adjustment_note", "")).strip()
-    if not adjustment_note:
+    raw_outline_patch = review.get("outline_patch") or []
+    outline_patch = [item for item in raw_outline_patch if isinstance(item, dict)]
+
+    # 仅在 patch 或 note 非空时才调用 outline_adjuster；这两者都空时 critic 没有提出调整意图。
+    if not outline_patch and not adjustment_note:
         return
 
     updated_future_outline = adjust_future_outline(
@@ -198,6 +247,7 @@ def _apply_outline_adjustment(
         adjustment_note=adjustment_note,
         chapter_text=chapter_text,
         chapter_summary=chapter_summary,
+        outline_patch=outline_patch,
         logger=logger,
     )
     if not updated_future_outline:
@@ -343,6 +393,7 @@ def generate_novel(
             rewrite_notes = ""
             anti_ai_section = ""
             previous_draft = ""
+            previous_review: dict[str, Any] | None = None
             for attempt in range(config.MAX_CRITIC_RETRIES + 1):
                 outline = memory.get_outline_for_chapter(chapter_num) or {}
                 pov_name = str(outline.get("pov", "")).strip()
@@ -379,27 +430,93 @@ def generate_novel(
                     relevant_contexts=relevant_contexts,
                 )
 
-                task_manager.emit(
-                    task_id,
-                    "writing_start",
-                    {"chapter": chapter_num, "total": total_chapters, "attempt": attempt + 1},
-                )
-                chapter_text = write_chapter(
-                    client=client,
-                    chapter_num=chapter_num,
-                    memory=memory,
-                    style_prompt=style_prompt,
-                    stream_callback=lambda token, task_id=task_id: task_manager.emit(
-                        task_id, "writing_token", {"token": token}
-                    ),
-                    rewrite_notes=rewrite_notes,
-                    anti_ai_section=anti_ai_section,
-                    continuity_brief=continuity_text,
-                    previous_chapter_tail=previous_tail,
-                    relevant_context=relevant_context_text,
-                    previous_draft=previous_draft if attempt > 0 else "",
-                    logger=logger,
-                )
+                # ---------------------------------------------------------
+                # Decide writing strategy: patch-first vs full rewrite
+                # ---------------------------------------------------------
+                patch_stats: PatchStats | None = None
+                used_patch_path = False
+                if attempt > 0 and previous_review is not None and previous_draft:
+                    should_patch, patch_reason = _should_attempt_patch(previous_review)
+                    if should_patch:
+                        task_manager.emit(
+                            task_id,
+                            "rewriting",
+                            {
+                                "chapter": chapter_num,
+                                "attempt": attempt + 1,
+                                "mode": "patch",
+                                "patch_count": len(previous_review.get("patch_plan") or []),
+                            },
+                        )
+                        patched_text, patch_stats = apply_patch_plan(
+                            previous_draft,
+                            list(previous_review.get("patch_plan") or []),
+                            client=client,
+                            model=config.MODEL_STRONG,
+                            chapter_num=chapter_num,
+                            logger=logger,
+                        )
+                        if not patch_stats.fallback_required:
+                            chapter_text = patched_text
+                            used_patch_path = True
+                            task_manager.emit(
+                                task_id,
+                                "patch_applied",
+                                {
+                                    "chapter": chapter_num,
+                                    "attempt": attempt + 1,
+                                    "stats": patch_stats.to_dict(),
+                                },
+                            )
+                        else:
+                            task_manager.emit(
+                                task_id,
+                                "patch_fallback",
+                                {
+                                    "chapter": chapter_num,
+                                    "attempt": attempt + 1,
+                                    "reason": patch_stats.fallback_reason,
+                                    "stats": patch_stats.to_dict(),
+                                },
+                            )
+                    else:
+                        task_manager.emit(
+                            task_id,
+                            "patch_fallback",
+                            {
+                                "chapter": chapter_num,
+                                "attempt": attempt + 1,
+                                "reason": patch_reason,
+                            },
+                        )
+
+                if not used_patch_path:
+                    task_manager.emit(
+                        task_id,
+                        "writing_start",
+                        {
+                            "chapter": chapter_num,
+                            "total": total_chapters,
+                            "attempt": attempt + 1,
+                            "mode": "full_rewrite" if attempt > 0 else "first_draft",
+                        },
+                    )
+                    chapter_text = write_chapter(
+                        client=client,
+                        chapter_num=chapter_num,
+                        memory=memory,
+                        style_prompt=style_prompt,
+                        stream_callback=lambda token, task_id=task_id: task_manager.emit(
+                            task_id, "writing_token", {"token": token}
+                        ),
+                        rewrite_notes=rewrite_notes,
+                        anti_ai_section=anti_ai_section,
+                        continuity_brief=continuity_text,
+                        previous_chapter_tail=previous_tail,
+                        relevant_context=relevant_context_text,
+                        previous_draft=previous_draft if attempt > 0 else "",
+                        logger=logger,
+                    )
 
                 task_manager.emit(task_id, "critic_start", {"chapter": chapter_num})
                 review = critique_chapter(
@@ -475,10 +592,16 @@ def generate_novel(
                 rewrite_notes = _rewrite_notes(review)
                 anti_ai_section = _anti_ai_rewrite_section(review)
                 previous_draft = chapter_text
+                previous_review = review
                 task_manager.emit(
                     task_id,
                     "rewriting",
-                    {"chapter": chapter_num, "attempt": attempt + 1, "issues": review.get("issues", [])},
+                    {
+                        "chapter": chapter_num,
+                        "attempt": attempt + 1,
+                        "issues": review.get("issues", []),
+                        "patch_plan_len": len(review.get("patch_plan") or []),
+                    },
                 )
 
         export_path = task_manager.build_export(task_id)

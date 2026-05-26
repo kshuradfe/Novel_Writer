@@ -9,6 +9,13 @@ from urllib.request import Request, urlopen
 from backend import config
 from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 
 USER_AGENT = (
     "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -53,6 +60,38 @@ CRAFT_RESEARCH_SCHEMA_HINT = """
   "sources": [{"title": "", "url": "", "insight": ""}]
 }
 """.strip()
+
+
+_CRAFT_RESEARCH_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string"},
+        "must_haves": {"type": "array", "items": {"type": "string"}},
+        "pitfalls": {"type": "array", "items": {"type": "string"}},
+        "architect_focus": {"type": "array", "items": {"type": "string"}},
+        "writer_focus": {"type": "array", "items": {"type": "string"}},
+        "critic_focus": {"type": "array", "items": {"type": "string"}},
+        "sources": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string"},
+                    "url": {"type": "string"},
+                    "insight": {"type": "string"},
+                },
+            },
+        },
+    },
+    "required": ["summary"],
+}
+
+
+CRAFT_RESEARCH_TOOL = make_tool(
+    name="submit_craft_research",
+    description="提交针对该类型小说的写作研究总结，全部要求转写为可执行的写作建议。",
+    input_schema=_CRAFT_RESEARCH_TOOL_SCHEMA,
+)
 
 
 def _clean_html_text(raw_html: str) -> str:
@@ -147,6 +186,7 @@ def _repair_research_payload(client: Any, invalid_text: str, logger: AgentTraceL
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
 
@@ -179,34 +219,64 @@ def synthesize_craft_research(
         "外部资料：\n"
         + "\n\n---\n\n".join(source_blocks)
     )
-    response = client.messages.create(
-        model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
-        system=CRAFT_RESEARCH_SYSTEM_PROMPT,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
-    )
 
-    raw_text = response_text(response)
-    if logger is not None:
-        logger.log_exchange(
-            agent="craft_research",
-            stage="research_synthesis",
+    payload: dict[str, Any] | None = None
+
+    if supports_tools(config.MODEL_FAST):
+        try:
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_FAST,
+                system=CRAFT_RESEARCH_SYSTEM_PROMPT,
+                user=user_content,
+                tool=CRAFT_RESEARCH_TOOL,
+                max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
+            )
+            payload = tool_input
+            if logger is not None:
+                logger.log_exchange(
+                    agent="craft_research",
+                    stage="research_synthesis",
+                    model=config.MODEL_FAST,
+                    system_prompt=CRAFT_RESEARCH_SYSTEM_PROMPT,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={"materials_count": len(materials), "mode": "tools"},
+                    usage=extract_usage(response),
+                )
+        except ToolCallError:
+            payload = None
+
+    if payload is None:
+        response = client.messages.create(
             model=config.MODEL_FAST,
-            system_prompt=CRAFT_RESEARCH_SYSTEM_PROMPT,
-            user_content=user_content,
-            output_text=raw_text,
-            meta={"materials_count": len(materials)},
+            max_tokens=config.TOKEN_RESEARCH_SYNTHESIS,
+            system=CRAFT_RESEARCH_SYSTEM_PROMPT,
+            messages=[
+                {
+                    "role": "user",
+                    "content": user_content,
+                }
+            ],
         )
-    try:
-        payload = parse_json_block(raw_text)
-    except Exception:
-        repaired = _repair_research_payload(client, raw_text, logger)
-        payload = parse_json_block(repaired)
+
+        raw_text = response_text(response)
+        if logger is not None:
+            logger.log_exchange(
+                agent="craft_research",
+                stage="research_synthesis",
+                model=config.MODEL_FAST,
+                system_prompt=CRAFT_RESEARCH_SYSTEM_PROMPT,
+                user_content=user_content,
+                output_text=raw_text,
+                meta={"materials_count": len(materials), "mode": "json"},
+                usage=extract_usage(response),
+            )
+        try:
+            payload = parse_json_block(raw_text)
+        except Exception:
+            repaired = _repair_research_payload(client, raw_text, logger)
+            payload = parse_json_block(repaired)
 
     payload["must_haves"] = [str(item).strip() for item in payload.get("must_haves", []) if str(item).strip()][:5]
     payload["pitfalls"] = [str(item).strip() for item in payload.get("pitfalls", []) if str(item).strip()][:5]

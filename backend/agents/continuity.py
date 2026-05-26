@@ -50,12 +50,18 @@ def build_continuity_brief(
     previous_chapter_tail: str = "",
     relevant_contexts: list[str] | None = None,
 ) -> dict[str, list[str]]:
+    """构建本章连续性 brief。
+
+    注意：``relevant_contexts`` 参数仅作签名兼容保留，**不再注入到 brief 中**。
+    历史回调由调用方（main.py）以 ``relevant_context_text`` 直接拼入 writer user prompt，
+    避免与 brief 中重复，造成同一批历史正文在 prompt 内出现两次、稀释模型注意力。
+    """
     previous = memory.get_previous_chapter_summary(chapter_num)
-    relevant_contexts = relevant_contexts or []
+    _ = relevant_contexts  # 保留参数以兼容老调用方，故意丢弃
 
     must_carry_forward: list[str] = []
     required_bridge: list[str] = []
-    relevant_past_callbacks: list[str] = []
+    relevant_past_callbacks: list[str] = []  # 始终为空：历史回调由调用方直接注入 user prompt
     opening_guardrails: list[str] = []
 
     if previous:
@@ -91,9 +97,6 @@ def build_continuity_brief(
 
     if previous_chapter_tail:
         opening_guardrails.append("不要无视上一章收尾原文中的最后一个动作、对白或悬念。")
-
-    for index, snippet in enumerate(relevant_contexts[:3], start=1):
-        relevant_past_callbacks.append(f"历史相关片段{index}：{snippet.strip()}")
 
     return {
         "must_carry_forward": must_carry_forward,

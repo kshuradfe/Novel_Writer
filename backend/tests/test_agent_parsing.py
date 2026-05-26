@@ -29,6 +29,10 @@ class FakeMessages:
 
     def create(self, **kwargs):
         self.calls.append(kwargs)
+        # 模拟 provider 不支持 Anthropic tools：tools 路径直接抛异常，
+        # 让 agent 内部回落到 JSON 路径，避免占用 payload 队列。
+        if "tools" in kwargs:
+            raise RuntimeError("tools not supported in fake client")
         return FakeResponse(next(self._payloads))
 
 

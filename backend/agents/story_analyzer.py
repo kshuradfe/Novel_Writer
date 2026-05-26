@@ -5,6 +5,13 @@ from typing import Any
 from backend import config
 from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 
 
 STORY_ANALYZER_SYSTEM_PROMPT = """
@@ -55,6 +62,31 @@ STORY_ANALYSIS_SCHEMA_HINT = """
 """.strip()
 
 
+_STORY_ANALYSIS_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "primary_genre": {"type": "string"},
+        "subgenres": {"type": "array", "items": {"type": "string"}},
+        "novel_form": {"type": "string"},
+        "narrative_mode": {"type": "string"},
+        "reader_contract": {"type": "string"},
+        "information_rhythm": {"type": "string"},
+        "structural_promises": {"type": "array", "items": {"type": "string"}},
+        "craft_focus": {"type": "array", "items": {"type": "string"}},
+        "risks": {"type": "array", "items": {"type": "string"}},
+        "search_queries": {"type": "array", "items": {"type": "string"}},
+    },
+    "required": ["primary_genre", "reader_contract"],
+}
+
+
+STORY_ANALYSIS_TOOL = make_tool(
+    name="submit_story_analysis",
+    description="提交对该小说的类型/形式/读者契约/结构承诺/风险/搜索查询的结构化分析。",
+    input_schema=_STORY_ANALYSIS_TOOL_SCHEMA,
+)
+
+
 def _repair_story_analysis(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
     system_prompt = (
         "你是 JSON 修复器。"
@@ -86,6 +118,7 @@ def _repair_story_analysis(client: Any, invalid_text: str, logger: AgentTraceLog
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
 
@@ -103,34 +136,64 @@ def analyze_story(
         f"风格锚点：{style_hint or '未提供'}\n"
         "请先判断它真正属于什么形式的小说，再给出后续写作需要研究的技巧方向。"
     )
-    response = client.messages.create(
-        model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_ANALYZER,
-        system=STORY_ANALYZER_SYSTEM_PROMPT,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
-    )
 
-    raw_text = response_text(response)
-    if logger is not None:
-        logger.log_exchange(
-            agent="story_analyzer",
-            stage="analysis",
+    payload: dict[str, Any] | None = None
+
+    if supports_tools(config.MODEL_FAST):
+        try:
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_FAST,
+                system=STORY_ANALYZER_SYSTEM_PROMPT,
+                user=user_content,
+                tool=STORY_ANALYSIS_TOOL,
+                max_tokens=config.TOKEN_ANALYZER,
+            )
+            payload = tool_input
+            if logger is not None:
+                logger.log_exchange(
+                    agent="story_analyzer",
+                    stage="analysis",
+                    model=config.MODEL_FAST,
+                    system_prompt=STORY_ANALYZER_SYSTEM_PROMPT,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={"num_chapters": num_chapters, "mode": "tools"},
+                    usage=extract_usage(response),
+                )
+        except ToolCallError:
+            payload = None
+
+    if payload is None:
+        response = client.messages.create(
             model=config.MODEL_FAST,
-            system_prompt=STORY_ANALYZER_SYSTEM_PROMPT,
-            user_content=user_content,
-            output_text=raw_text,
-            meta={"num_chapters": num_chapters},
+            max_tokens=config.TOKEN_ANALYZER,
+            system=STORY_ANALYZER_SYSTEM_PROMPT,
+            messages=[
+                {
+                    "role": "user",
+                    "content": user_content,
+                }
+            ],
         )
-    try:
-        payload = parse_json_block(raw_text)
-    except Exception:
-        repaired = _repair_story_analysis(client, raw_text, logger)
-        payload = parse_json_block(repaired)
+
+        raw_text = response_text(response)
+        if logger is not None:
+            logger.log_exchange(
+                agent="story_analyzer",
+                stage="analysis",
+                model=config.MODEL_FAST,
+                system_prompt=STORY_ANALYZER_SYSTEM_PROMPT,
+                user_content=user_content,
+                output_text=raw_text,
+                meta={"num_chapters": num_chapters, "mode": "json"},
+                usage=extract_usage(response),
+            )
+        try:
+            payload = parse_json_block(raw_text)
+        except Exception:
+            repaired = _repair_story_analysis(client, raw_text, logger)
+            payload = parse_json_block(repaired)
 
     payload["subgenres"] = [str(item).strip() for item in payload.get("subgenres", []) if str(item).strip()][:3]
     payload["structural_promises"] = [

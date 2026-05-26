@@ -6,6 +6,13 @@ from typing import Any
 from backend import config
 from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_array, response_text, strip_code_fences
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 from backend.memory.store import (
     Character,
     CharacterAgenda,
@@ -18,6 +25,64 @@ from backend.memory.store import (
 MAX_CRITICAL_SECRETS = 4
 MAX_SUSPECTS = 4
 MAX_WRONG_BELIEFS = 4
+
+
+_CHARACTER_UPDATE_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "updates": {
+            "type": "array",
+            "description": "本章实际出场或有实质行动的人物 Diff 列表；未出场的人物不要输出。",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string"},
+                    "current_state": {"type": "string"},
+                    "inner_voice": {"type": "string"},
+                    "physical_and_buffs": {"type": "string"},
+                    "relations": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "target": {"type": "string"},
+                                "surface": {"type": "string"},
+                                "underlying": {"type": "string"},
+                                "last_interaction": {"type": "string"},
+                                "trust_level": {"type": "string"},
+                            },
+                        },
+                    },
+                    "knowledge": {
+                        "type": "object",
+                        "properties": {
+                            "critical_secrets": {"type": "array", "items": {"type": "string"}},
+                            "suspects": {"type": "array", "items": {"type": "string"}},
+                            "wrong_beliefs": {"type": "array", "items": {"type": "string"}},
+                        },
+                    },
+                    "agenda": {
+                        "type": "object",
+                        "properties": {
+                            "immediate": {"type": "string"},
+                            "deferred": {"type": "string"},
+                            "concealed": {"type": "string"},
+                        },
+                    },
+                },
+                "required": ["name"],
+            },
+        }
+    },
+    "required": ["updates"],
+}
+
+
+CHARACTER_UPDATE_TOOL = make_tool(
+    name="submit_character_updates",
+    description="提交本章后的角色状态 Diff 数组。仅包含本章有实质行动或新信息的角色，未出场的角色不要返回。",
+    input_schema=_CHARACTER_UPDATE_TOOL_SCHEMA,
+)
 
 
 CHARACTER_UPDATE_SYSTEM_PROMPT = """
@@ -317,6 +382,7 @@ def _repair_character_updates(client: Any, invalid_text: str, logger: AgentTrace
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
 
@@ -357,50 +423,88 @@ def update_characters(
         ]
     )
 
-    response = client.messages.create(
-        model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_CHARACTER,
-        system=CHARACTER_UPDATE_SYSTEM_PROMPT,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
-    )
+    updates: list[dict[str, Any]] | None = None
 
-    raw_text = response_text(response).strip()
-    if logger is not None:
-        logger.log_exchange(
-            agent="character",
-            stage="character_update",
-            model=config.MODEL_FAST,
-            system_prompt=CHARACTER_UPDATE_SYSTEM_PROMPT,
-            user_content=user_content,
-            output_text=raw_text,
-            meta={
-                "chapter_num": chapter_num,
-                "visible_count": len(characters_to_update),
-                "pov_name": pov_name,
-            },
-        )
-    if not raw_text:
-        return []
-
-    try:
-        updates = parse_json_array(raw_text)
-    except Exception:
-        repaired_text = _repair_character_updates(client, raw_text, logger)
-        if not repaired_text.strip():
-            return []
+    # 优先 tools 路径
+    if supports_tools(config.MODEL_FAST):
         try:
-            updates = parse_json_array(repaired_text)
-        except Exception as exc:
-            snippet = strip_code_fences(raw_text).strip()[:2000]
-            raise RuntimeError(
-                "Failed to parse character update JSON.\n"
-                f"Original response snippet:\n{snippet}"
-            ) from exc
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_FAST,
+                system=CHARACTER_UPDATE_SYSTEM_PROMPT,
+                user=user_content,
+                tool=CHARACTER_UPDATE_TOOL,
+                max_tokens=config.TOKEN_CHARACTER,
+            )
+            tool_updates = tool_input.get("updates", [])
+            if isinstance(tool_updates, list):
+                updates = [item for item in tool_updates if isinstance(item, dict)]
+            if logger is not None:
+                logger.log_exchange(
+                    agent="character",
+                    stage="character_update",
+                    model=config.MODEL_FAST,
+                    system_prompt=CHARACTER_UPDATE_SYSTEM_PROMPT,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={
+                        "chapter_num": chapter_num,
+                        "visible_count": len(characters_to_update),
+                        "pov_name": pov_name,
+                        "mode": "tools",
+                    },
+                    usage=extract_usage(response),
+                )
+        except ToolCallError:
+            updates = None
+
+    if updates is None:
+        response = client.messages.create(
+            model=config.MODEL_FAST,
+            max_tokens=config.TOKEN_CHARACTER,
+            system=CHARACTER_UPDATE_SYSTEM_PROMPT,
+            messages=[
+                {
+                    "role": "user",
+                    "content": user_content,
+                }
+            ],
+        )
+
+        raw_text = response_text(response).strip()
+        if logger is not None:
+            logger.log_exchange(
+                agent="character",
+                stage="character_update",
+                model=config.MODEL_FAST,
+                system_prompt=CHARACTER_UPDATE_SYSTEM_PROMPT,
+                user_content=user_content,
+                output_text=raw_text,
+                meta={
+                    "chapter_num": chapter_num,
+                    "visible_count": len(characters_to_update),
+                    "pov_name": pov_name,
+                    "mode": "json",
+                },
+                usage=extract_usage(response),
+            )
+        if not raw_text:
+            return []
+
+        try:
+            updates = parse_json_array(raw_text)
+        except Exception:
+            repaired_text = _repair_character_updates(client, raw_text, logger)
+            if not repaired_text.strip():
+                return []
+            try:
+                updates = parse_json_array(repaired_text)
+            except Exception as exc:
+                snippet = strip_code_fences(raw_text).strip()[:2000]
+                raise RuntimeError(
+                    "Failed to parse character update JSON.\n"
+                    f"Original response snippet:\n{snippet}"
+                ) from exc
 
     update_map = {
         item["name"]: item

@@ -20,6 +20,8 @@ class _FakeMessages:
         self._payloads = iter(payloads)
 
     def create(self, **kwargs):
+        if "tools" in kwargs:
+            raise RuntimeError("tools not supported in fake client")
         _ = kwargs
         return _FakeResponse(next(self._payloads))
 

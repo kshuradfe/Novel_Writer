@@ -5,6 +5,13 @@ from typing import Any
 from backend import config
 from backend.agents.agent_logger import AgentTraceLogger
 from backend.agents.common import parse_json_block, response_text, strip_code_fences
+from backend.agents.llm_tools import (
+    ToolCallError,
+    call_tool_structured,
+    extract_usage,
+    make_tool,
+    supports_tools,
+)
 from backend.memory.store import ChapterSummary
 
 
@@ -70,6 +77,51 @@ SUMMARY_SCHEMA_HINT = """
 """.strip()
 
 
+_SUMMARY_TOOL_SCHEMA: dict[str, Any] = {
+    "type": "object",
+    "properties": {
+        "summary": {"type": "string", "description": "≤100 字，压缩本章最重要的推进、转折与章末张力。"},
+        "key_events": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "最多 3 条，仅保留会影响后续章节的事件。",
+        },
+        "mood": {"type": "string"},
+        "suspicion_threads": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "最多 4 条：谁对谁产生了什么怀疑/判断。",
+        },
+        "active_lies": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "最多 4 条：谁撒了什么谎、隐瞒了什么、假装了什么。",
+        },
+        "opening_state": {"type": "string"},
+        "ending_state": {"type": "string"},
+        "scene_transition": {"type": "string"},
+        "continuity_flags": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "最多 5 条：下一章必须承接的硬事实。",
+        },
+        "hanging_threads": {
+            "type": "array",
+            "items": {"type": "string"},
+            "description": "最多 4 条：本章结尾仍悬而未决的问题。",
+        },
+    },
+    "required": ["summary", "key_events", "mood", "ending_state"],
+}
+
+
+SUMMARY_TOOL = make_tool(
+    name="submit_chapter_state",
+    description="提交本章的状态记忆卡（用于后续章节继续写作的硬事实摘要）。",
+    input_schema=_SUMMARY_TOOL_SCHEMA,
+)
+
+
 def _repair_summary_text(client: Any, invalid_text: str, logger: AgentTraceLogger | None = None) -> str:
     system_prompt = (
         "你是一个 JSON 修复器。"
@@ -101,6 +153,7 @@ def _repair_summary_text(client: Any, invalid_text: str, logger: AgentTraceLogge
             system_prompt=system_prompt,
             user_content=user_content,
             output_text=output_text,
+            usage=extract_usage(response),
         )
     return output_text
 
@@ -124,41 +177,71 @@ def summarize_chapter(
         f"请为第 {chapter_num} 章《{chapter_title}》生成状态记忆。\n\n"
         f"章节正文：\n{chapter_text}"
     )
-    response = client.messages.create(
-        model=config.MODEL_FAST,
-        max_tokens=config.TOKEN_SUMMARIZER,
-        system=SUMMARIZER_SYSTEM_PROMPT,
-        messages=[
-            {
-                "role": "user",
-                "content": user_content,
-            }
-        ],
-    )
 
-    raw_text = response_text(response)
-    if logger is not None:
-        logger.log_exchange(
-            agent="summarizer",
-            stage="summary",
-            model=config.MODEL_FAST,
-            system_prompt=SUMMARIZER_SYSTEM_PROMPT,
-            user_content=user_content,
-            output_text=raw_text,
-            meta={"chapter_num": chapter_num},
-        )
-    try:
-        payload = parse_json_block(raw_text)
-    except Exception:
-        repaired_text = _repair_summary_text(client, raw_text, logger)
+    payload: dict[str, Any] | None = None
+
+    if supports_tools(config.MODEL_FAST):
         try:
-            payload = parse_json_block(repaired_text)
-        except Exception as repair_exc:
-            snippet = strip_code_fences(raw_text).strip()[:2000]
-            raise RuntimeError(
-                "Failed to parse summarizer JSON response.\n"
-                f"Original response snippet:\n{snippet}"
-            ) from repair_exc
+            tool_input, response = call_tool_structured(
+                client,
+                model=config.MODEL_FAST,
+                system=SUMMARIZER_SYSTEM_PROMPT,
+                user=user_content,
+                tool=SUMMARY_TOOL,
+                max_tokens=config.TOKEN_SUMMARIZER,
+            )
+            payload = tool_input
+            if logger is not None:
+                logger.log_exchange(
+                    agent="summarizer",
+                    stage="summary",
+                    model=config.MODEL_FAST,
+                    system_prompt=SUMMARIZER_SYSTEM_PROMPT,
+                    user_content=user_content,
+                    output_text=str(tool_input),
+                    meta={"chapter_num": chapter_num, "mode": "tools"},
+                    usage=extract_usage(response),
+                )
+        except ToolCallError:
+            payload = None
+
+    if payload is None:
+        response = client.messages.create(
+            model=config.MODEL_FAST,
+            max_tokens=config.TOKEN_SUMMARIZER,
+            system=SUMMARIZER_SYSTEM_PROMPT,
+            messages=[
+                {
+                    "role": "user",
+                    "content": user_content,
+                }
+            ],
+        )
+
+        raw_text = response_text(response)
+        if logger is not None:
+            logger.log_exchange(
+                agent="summarizer",
+                stage="summary",
+                model=config.MODEL_FAST,
+                system_prompt=SUMMARIZER_SYSTEM_PROMPT,
+                user_content=user_content,
+                output_text=raw_text,
+                meta={"chapter_num": chapter_num, "mode": "json"},
+                usage=extract_usage(response),
+            )
+        try:
+            payload = parse_json_block(raw_text)
+        except Exception:
+            repaired_text = _repair_summary_text(client, raw_text, logger)
+            try:
+                payload = parse_json_block(repaired_text)
+            except Exception as repair_exc:
+                snippet = strip_code_fences(raw_text).strip()[:2000]
+                raise RuntimeError(
+                    "Failed to parse summarizer JSON response.\n"
+                    f"Original response snippet:\n{snippet}"
+                ) from repair_exc
 
     summary = str(payload.get("summary", "")).strip()[:100]
     key_events = _coerce_list(payload.get("key_events", []), 3)
